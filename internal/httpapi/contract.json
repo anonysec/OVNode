@@ -122,6 +122,14 @@
     ],
     "response_items": [
       "common_name",
+      "client_id",
+      "trusted_ip",
+      "trusted_port",
+      "virtual_address",
+      "bytes_received",
+      "bytes_sent",
+      "platform",
+      "client",
       "cn",
       "peer",
       "ts",
@@ -133,6 +141,7 @@
     "request_at": "internal/node/client.go:GetSessions",
     "response_at": [
       "internal/node/diagnostics.go:sess",
+      "internal/node/management.go:sessionDiagnosticsMap:e",
       "internal/node/sync.go:cleanNodeSessions:data",
       "internal/panel/security.go:sess",
       "internal/panel/security.go:legacyEvents:s",
