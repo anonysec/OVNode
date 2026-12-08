@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.24 - 2026-12-08
+
+- Live sessions expose best-effort client platform and app version from the
+  OpenVPN peer info (`IV_PLAT`/`IV_GUI_VER`). Both fields are empty when the
+  client does not report them; no config or profile change is needed.
+- A committed update or a failover now writes `update: … committed` /
+  `update: … failed over` to the node event log alongside the update journal.
+- Note: updating or rolling back restarts the node agent, which restarts the
+  OpenVPN child and briefly reconnects online users.
+
 ## 2.0.23 - 2026-11-18
 
 - The update writes the code snapshot that `ovnode rollback` restores, so a

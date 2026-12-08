@@ -8,6 +8,8 @@ here; nothing listed here may change behavior.
   renew-cert, update, user create/status/limit/delete/disconnect/reset-usage,
   download/ovpn, users bulk-limits, push creds/pki. Auth: `key` header + panel
   pairing lease (X-Panel-ID), TLS pinned CA.
+- Live session rows carry additive best-effort `platform`/`client` peer-info
+  fields; both are empty when the client does not report them.
 - `ovnode` CLI: status config info update enable disable restart restart-vpn
   logs backup restore auto-backup tls rollback recover-update uninstall
   completion help start stop; `ovnode rollback` refuses on v2 counters.
