@@ -142,8 +142,11 @@ func (m marker) isLive(idx liveIndex) bool {
 	return idx.real[m.commonName+"|"+m.trustedIP+"|"+m.trustedPort]
 }
 
-// sessionRow is the JSON shape of a live session.
-func sessionRow(s Session) map[string]any {
+// sessionRow is the JSON shape of a live session. Platform/client are
+// best-effort peer-info values; both are empty when the client did not report
+// them.
+func sessionRow(s Session, devices map[string]peerDevice) map[string]any {
+	device := devices[peerAddress(s.TrustedIP, s.TrustedPort)]
 	return map[string]any{
 		"common_name":     s.CommonName,
 		"trusted_ip":      s.TrustedIP,
@@ -152,6 +155,8 @@ func sessionRow(s Session) map[string]any {
 		"bytes_received":  s.BytesReceived,
 		"bytes_sent":      s.BytesSent,
 		"client_id":       s.ClientID,
+		"platform":        device.Platform,
+		"client":          device.Client,
 	}
 }
 
@@ -184,13 +189,14 @@ func UserDiagnostics(commonName string, hours int) map[string]any {
 	sessions := AllSessions()
 	idx := newLiveIndex(sessions)
 	markers := readMarkers()
+	devices := peerInfoDevices()
 
 	live := []map[string]any{}
 	for _, s := range sessions {
 		if commonName != "" && s.CommonName != commonName {
 			continue
 		}
-		live = append(live, sessionRow(s))
+		live = append(live, sessionRow(s, devices))
 	}
 	active := []map[string]any{}
 	stale := []map[string]any{}
