@@ -30,3 +30,16 @@ func TestParsePeerInfoIgnoresUnrelatedLines(t *testing.T) {
 		t.Errorf("unrelated log line produced %#v", got)
 	}
 }
+
+func TestPeerAddressStripsStatusTransportPrefix(t *testing.T) {
+	cases := map[string]string{
+		"udp4:203.0.113.7":         "203.0.113.7:38196",
+		"tcp4-server:198.51.100.8": "198.51.100.8:38196",
+		"[2001:db8::1]":            "2001:db8::1:38196",
+	}
+	for in, want := range cases {
+		if got := peerAddress(in, "38196"); got != want {
+			t.Errorf("peerAddress(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

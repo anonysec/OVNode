@@ -18,6 +18,18 @@ type peerDevice struct {
 var peerInfoRe = regexp.MustCompile(`(?:^|\s)[^\s:]+:(?:\[AF_INET6?\])?(\[[^\]]+\]|[0-9a-fA-F.]+):(\d+) peer info: ([A-Za-z0-9_]+)=(.*)$`)
 
 func peerAddress(ip, port string) string {
+	ip = strings.TrimSpace(ip)
+	// OpenVPN's status file keeps the transport prefix on the client address
+	// (udp4:1.2.3.4, tcp4-server:1.2.3.4), while peer-info log lines do not.
+	for _, prefix := range []string{
+		"udp4-server:", "udp6-server:", "tcp4-server:", "tcp6-server:",
+		"udp4:", "udp6:", "tcp4:", "tcp6:",
+	} {
+		if strings.HasPrefix(ip, prefix) {
+			ip = strings.TrimPrefix(ip, prefix)
+			break
+		}
+	}
 	return strings.Trim(ip, "[]") + ":" + port
 }
 

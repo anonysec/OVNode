@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.25 - 2026-12-09
+
+- Match peer-info device keys against OpenVPN status entries that carry a
+  transport prefix (`udp4:`, `tcp4-server:`); live sessions now show the
+  client platform/app instead of empty fields.
+
 ## 2.0.24 - 2026-12-08
 
 - Live sessions expose best-effort client platform and app version from the
