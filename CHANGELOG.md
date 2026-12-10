@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.26 - 2026-12-10
+
+- Close management sockets gracefully after status and kill batches. The
+  previous immediate close made OpenVPN log a peer reset roughly once a
+  minute; the new close waits for `quit` to be acknowledged.
+
 ## 2.0.25 - 2026-12-09
 
 - Match peer-info device keys against OpenVPN status entries that carry a

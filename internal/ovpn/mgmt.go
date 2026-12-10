@@ -213,8 +213,7 @@ func mgmtSessionsOnPortLocked(port int, proto, cn string) ([]Session, bool) {
 		return nil, false
 	}
 	text := m.readUntil(time.Now().Add(statusBudget), "END")
-	_ = conn.SetWriteDeadline(time.Now().Add(mgmtReplyBudget))
-	_, _ = conn.Write([]byte("quit\n"))
+	quitManagement(conn)
 	if !strings.Contains(text, "END") {
 		return nil, false
 	}
@@ -412,9 +411,27 @@ func sendCommandsToLocked(port int, cmds []string) ([]string, error) {
 		}
 		replies = append(replies, m.readUntil(time.Now().Add(mgmtReplyBudget), "SUCCESS", "ERROR"))
 	}
-	_ = conn.SetWriteDeadline(time.Now().Add(mgmtReplyBudget))
-	_, _ = conn.Write([]byte("quit\n"))
+	quitManagement(conn)
 	return replies, nil
+}
+
+// quitManagement asks OpenVPN to close the management session and drains the
+// close so the daemon does not log a peer reset when the socket is released.
+func quitManagement(conn net.Conn) {
+	_ = conn.SetWriteDeadline(time.Now().Add(mgmtReplyBudget))
+	if _, err := conn.Write([]byte("quit\n")); err != nil {
+		return
+	}
+	if tcp, ok := conn.(*net.TCPConn); ok {
+		_ = tcp.CloseWrite()
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(250 * time.Millisecond))
+	buf := make([]byte, 256)
+	for {
+		if _, err := conn.Read(buf); err != nil {
+			return
+		}
+	}
 }
 
 // mgmtConn is a buffered reader over the management socket.
