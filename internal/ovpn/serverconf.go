@@ -149,7 +149,6 @@ func FreshServerConf(proto string) string {
 	lines = append(lines, "dh none")
 	lines = append(lines, "tls-crypt "+fsx.TLSKey())
 	lines = append(lines, "tls-version-min "+cfg.TLSMin)
-	lines = append(lines, "remote-cert-tls client")
 	lines = append(lines, "data-ciphers "+upperCiphers(cfg.DataCiphers()))
 	lines = append(lines, "data-ciphers-fallback "+upperCiphers(cfg.CipherFirst))
 	lines = append(lines, "auth SHA256")
