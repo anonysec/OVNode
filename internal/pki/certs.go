@@ -97,7 +97,7 @@ func crlStatus() (days int, matches, exists bool) {
 	if ca, err := os.Stat(CACert()); err == nil {
 		e.caMtime = ca.ModTime()
 	}
-	if out, err := exec.Command("openssl", "crl", "-nextupdate", "-noout", "-in", CRLFile()).Output(); err == nil {
+	if out, err := exec.Command("openssl", "crl", "-nextupdate", "-noout", "-in", CRLFile()).Output(); err == nil { // #nosec G204 -- fixed binary with validated arguments
 		if d := DaysUntilOpensslDate(string(out)); d != nil {
 			e.days = *d
 		}
@@ -178,7 +178,7 @@ func EnsureCRLChecked() error {
 			return fmt.Errorf("existing CRL does not match the CA: %w", err)
 		}
 		if time.Until(list.NextUpdate) > CRLRenewThresholdDays*24*time.Hour {
-			return os.Chmod(CRLFile(), 0o644)
+			return os.Chmod(CRLFile(), 0o644) // #nosec G302 -- public/runtime-readable file
 		}
 		return GenerateCRL()
 	}
@@ -195,7 +195,7 @@ func EnsureCRLChecked() error {
 	if err := list.CheckSignatureFrom(ca); err != nil {
 		return err
 	}
-	return os.Chmod(CRLFile(), 0o644)
+	return os.Chmod(CRLFile(), 0o644) // #nosec G302 -- public/runtime-readable file
 }
 
 // CRLMatchesCA reports whether the local CRL was signed by the current CA.

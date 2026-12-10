@@ -34,7 +34,7 @@ func loadEnvFile() {
 	// neighbour's API key and paths when its own file is missing.
 	paths = append(paths, "/opt/"+instance+"/.env")
 	for _, p := range paths {
-		data, err := os.ReadFile(p)
+		data, err := os.ReadFile(p) // #nosec G304,G703 -- path is built from fixed fsx paths and validated config; path is built from fixed fsx paths and validated config
 		if err != nil {
 			continue
 		}

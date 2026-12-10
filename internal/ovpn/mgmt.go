@@ -26,7 +26,7 @@ func withMgmtLock(passFile string, fn func() error) error {
 	if passFile == "" {
 		return fn()
 	}
-	f, err := os.Open(passFile)
+	f, err := os.Open(passFile) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		// The management dialogue will fail on the password read anyway. Do
 		// not turn a missing test fixture into a lock error.
@@ -512,7 +512,7 @@ func readPassword(path string) (string, bool) {
 	if path == "" {
 		return "", false
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return "", false
 	}

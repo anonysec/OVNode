@@ -133,7 +133,6 @@ func reconcileLive(snap StatusSnapshot, names map[string]string) (map[string]map
 		rows := byCNSession[cn]
 		present[cn] = map[string]bool{}
 		cands := byCN[cn]
-		_ = cands
 		type rec struct {
 			sessionID string
 			bytes     uint64

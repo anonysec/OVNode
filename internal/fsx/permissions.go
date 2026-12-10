@@ -103,14 +103,14 @@ func openDirectory(path string, create bool, perm os.FileMode) (*os.File, error)
 						err = syscall.Fchmod(fd, uint32(mode))
 					}
 					if err != nil {
-						syscall.Close(fd)
+						_ = syscall.Close(fd)
 					}
 				}
 			} else if os.IsExist(err) {
 				fd, err = syscall.Openat(int(dir.Fd()), part, flags, 0)
 			}
 		}
-		dir.Close()
+		_ = dir.Close()
 		if err != nil {
 			return nil, &os.PathError{Op: "open directory", Path: path, Err: err}
 		}
@@ -147,7 +147,7 @@ func OpenFileNoFollow(path string, flags int, perm os.FileMode) (*os.File, error
 	}
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Nlink != 1 {
-		f.Close()
+		_ = f.Close()
 		if err == nil {
 			err = fmt.Errorf("%s is not a single-link regular file", path)
 		}

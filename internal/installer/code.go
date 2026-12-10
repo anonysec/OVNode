@@ -22,7 +22,7 @@ func SnapshotCode(appDir, backupRoot, label string) (string, error) {
 	base := filepath.Base(appDir)
 	stamp := time.Now().Format("20060102-150405")
 	final := filepath.Join(backupRoot, fmt.Sprintf("%s-code-%s-%s.tar.gz", label, base, stamp))
-	if err := os.MkdirAll(backupRoot, 0o755); err != nil {
+	if err := os.MkdirAll(backupRoot, 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return "", err
 	}
 	fd, err := os.CreateTemp(backupRoot, "."+label+"-code-*.part")
@@ -55,7 +55,7 @@ func SnapshotCode(appDir, backupRoot, label string) (string, error) {
 		if !info.Mode().IsRegular() {
 			return nil
 		}
-		f, err := os.Open(path) // #nosec G304 -- path comes from the install tree walk
+		f, err := os.Open(path) // #nosec G304,G122 -- path comes from the root-owned install tree walk
 		if err != nil {
 			return err
 		}

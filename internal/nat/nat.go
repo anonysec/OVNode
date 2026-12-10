@@ -55,7 +55,6 @@ func LoadConfig() Config {
 	data, err := os.ReadFile(ConfigPath())
 	if err == nil {
 		natKeySeen := false
-		_ = natKeySeen
 		for _, line := range strings.Split(string(data), "\n") {
 			line = strings.TrimSpace(line)
 			if line == "" || strings.HasPrefix(line, "#") {

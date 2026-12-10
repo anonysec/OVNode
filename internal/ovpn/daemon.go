@@ -6,6 +6,7 @@ package ovpn
 import (
 	"context"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"strings"
@@ -69,7 +70,9 @@ func ensureStatusReadable(ctx context.Context, proto string) {
 	path := fsx.StatusFile(proto)
 	for i := 0; i < 50; i++ {
 		if _, err := os.Stat(path); err == nil {
-			_ = os.Chmod(path, 0o644)
+			if err := os.Chmod(path, 0o644); err != nil { // #nosec G302 -- public/runtime-readable file
+				log.Printf("openvpn: make %s readable: %v", path, err)
+			}
 			return
 		}
 		select {
@@ -90,7 +93,7 @@ func supervise(ctx context.Context, proto string) {
 		default:
 		}
 		started := time.Now()
-		cmd := exec.CommandContext(ctx, "openvpn", "--config", conf)
+		cmd := exec.CommandContext(ctx, "openvpn", "--config", conf) // #nosec G204 -- fixed binary with validated arguments
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGTERM}
 		lw := &logLineWriter{}
 		cmd.Stdout = io.MultiWriter(lw, io.Discard)

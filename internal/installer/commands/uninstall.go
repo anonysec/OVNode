@@ -86,7 +86,7 @@ func backupDir(path, dst string) error {
 	if _, err := os.Stat(path); err != nil {
 		return nil
 	}
-	if err := os.MkdirAll(dst, 0o755); err != nil {
+	if err := os.MkdirAll(dst, 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return err
 	}
 	return filepath.Walk(path, func(p string, info os.FileInfo, err error) error {
@@ -96,21 +96,21 @@ func backupDir(path, dst string) error {
 		rel, _ := filepath.Rel(path, p)
 		target := filepath.Join(dst, rel)
 		if info.IsDir() {
-			return os.MkdirAll(target, 0o755)
+			return os.MkdirAll(target, 0o755) // #nosec G301 -- install tree must be traversable by the runtime user
 		}
 		return copyFile(p, target, info)
 	})
 }
 
 func copyFile(src, dst string, info os.FileInfo) error {
-	data, err := os.ReadFile(src)
+	data, err := os.ReadFile(src) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return err
 	}
-	return os.WriteFile(dst, data, info.Mode().Perm())
+	return os.WriteFile(dst, data, info.Mode().Perm()) // #nosec G703 -- path is built from fixed fsx paths and validated config
 }
 
 func dirSize(path string) string {
@@ -125,15 +125,4 @@ func dirSize(path string) string {
 }
 
 func (c *Config) closeFirewall(r Runner) {
-	svc := c.EnvGet("ApiPort")
-	if svc == "" {
-		svc = "2083"
-	}
-	vpn := c.EnvGet("VpnPort")
-	if vpn == "" {
-		vpn = "1194"
-	}
-	_ = svc
-	_ = vpn
-	_ = r
 }

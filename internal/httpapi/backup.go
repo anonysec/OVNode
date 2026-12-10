@@ -145,7 +145,7 @@ func writeBackupTree(tw *tar.Writer, prefix, root string) error {
 		if fi.IsDir() {
 			return nil
 		}
-		f, err := os.Open(path)
+		f, err := os.Open(path) // #nosec G122,G304 -- walk root is root-owned and not attacker-writable; path is built from fixed fsx paths and validated config
 		if err != nil {
 			return err
 		}

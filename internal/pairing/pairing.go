@@ -74,7 +74,7 @@ func Enforce(panelID string) error {
 			cache.have = false
 		}
 		if cache.have {
-			data, err := os.ReadFile(path)
+			data, err := os.ReadFile(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 			if err == nil {
 				var r record
 				if json.Unmarshal(data, &r) == nil && r.PanelID == panelID {
@@ -101,11 +101,11 @@ func Enforce(panelID string) error {
 			}
 		}
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return err
 	}
 	lockFile := path + ".lock"
-	lf, err := os.OpenFile(lockFile, os.O_CREATE|os.O_RDWR, 0o600)
+	lf, err := os.OpenFile(lockFile, os.O_CREATE|os.O_RDWR, 0o600) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return err
 	}
@@ -126,7 +126,7 @@ func Enforce(panelID string) error {
 			return fmt.Errorf("pairing file unreadable: %w", err)
 		}
 		if err == nil {
-			data, err := os.ReadFile(path)
+			data, err := os.ReadFile(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 			if err != nil {
 				return fmt.Errorf("pairing file unreadable: %w", err)
 			}
@@ -163,7 +163,9 @@ func Enforce(panelID string) error {
 	if rec != nil && rec.PanelID == panelID && now-rec.LastSeen < 60 {
 		return nil
 	}
-	os.MkdirAll(filepath.Dir(path), 0o755)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
+		return err
+	}
 	b, _ := json.Marshal(map[string]any{"panel_id": panelID, "last_seen": now})
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".pairing-*")
 	if err != nil {
@@ -184,7 +186,6 @@ func Enforce(panelID string) error {
 		return err
 	}
 	_ = tmp.Close()
-	_ = os.Chmod(tmpPath, 0o600)
 	if err := os.Rename(tmpPath, path); err != nil {
 		return err
 	}

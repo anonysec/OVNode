@@ -63,7 +63,7 @@ func vpnPair() int {
 	}
 	var h uint32
 	for _, c := range dataDir + "|" + root {
-		h = h*31 + uint32(c)
+		h = h*31 + uint32(c) // #nosec G115 -- rune range is at most 0x10FFFF
 	}
 	return int(h%127) * 2
 }

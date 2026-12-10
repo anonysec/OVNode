@@ -41,7 +41,7 @@ func EnsureMgmtPassword() string {
 	var data []byte
 	if err == nil {
 		data, err = io.ReadAll(f)
-		f.Close()
+		_ = f.Close()
 	} else if !os.IsNotExist(err) {
 		return ""
 	}
@@ -52,7 +52,11 @@ func EnsureMgmtPassword() string {
 		if err := fsx.MkdirAllNoFollow(filepath.Dir(path), 0o755); err != nil {
 			return ""
 		}
-		if err := fsx.WriteFileAtomic(path, []byte(randomHex(32)+"\n"), 0o640); err != nil {
+		pw, err := randomHex(32)
+		if err != nil {
+			return ""
+		}
+		if err := fsx.WriteFileAtomic(path, []byte(pw+"\n"), 0o640); err != nil {
 			return ""
 		}
 	}
@@ -62,16 +66,18 @@ func EnsureMgmtPassword() string {
 	return path
 }
 
-func randomHex(n int) string {
+func randomHex(n int) (string, error) {
 	b := make([]byte, n)
-	_, _ = rand.Read(b)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
 	out := make([]byte, n*2)
 	const hexd = "0123456789abcdef"
 	for i := 0; i < n; i++ {
 		out[i*2] = hexd[b[i]>>4]
 		out[i*2+1] = hexd[b[i]&0x0f]
 	}
-	return string(out)
+	return string(out), nil
 }
 
 // MgmtLine returns one protocol's management directive.
@@ -233,7 +239,7 @@ func ensureServerConf(proto string) (bool, error) {
 		return false, fmt.Errorf("server configuration could not be generated")
 	}
 	path := fsx.ServerConf(proto)
-	old, err := os.ReadFile(path)
+	old, err := os.ReadFile(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil && !os.IsNotExist(err) {
 		return false, err
 	}
@@ -309,10 +315,10 @@ func EnsureClientTemplate() error {
 		"ignore-unknown-option block-outside-dns\nblock-outside-dns\nverb 3\n" +
 		blocks.String()
 
-	if current, err := os.ReadFile(template); err == nil && string(current) == tmpl {
+	if current, err := os.ReadFile(template); err == nil && string(current) == tmpl { // #nosec G304 -- path is built from fixed fsx paths and validated config
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(template), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(template), 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return err
 	}
 	return fsx.WriteFileAtomic(template, []byte(tmpl), 0o644)

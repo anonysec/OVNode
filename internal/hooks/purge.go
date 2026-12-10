@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"ovnode/internal/config"
+	"ovnode/internal/logging"
 	"ovnode/internal/ovpn"
 	"ovnode/internal/store"
 )
@@ -111,7 +112,9 @@ func PurgeStale(cfg config.Hook) int {
 				}
 			}
 			for cn := range affected {
-				_ = store.PruneReceipts(cfg.UsageDir, cn, present[cn])
+				if err := store.PruneReceipts(cfg.UsageDir, cn, present[cn]); err != nil {
+					logging.Event(cfg.LogFile, "CN=%s prune usage receipts: %v", cn, err)
+				}
 			}
 		}
 	}

@@ -81,7 +81,7 @@ func ReadUsageState(usageDir, cn string) (UsageState, error) {
 		return UsageState{}, err
 	}
 	_ = fsx.MkdirAllNoFollow(usageDir, 0o770)
-	data, err := os.ReadFile(filepath.Join(usageDir, safe))
+	data, err := os.ReadFile(filepath.Join(usageDir, safe)) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		if os.IsNotExist(err) {
 			return UsageState{

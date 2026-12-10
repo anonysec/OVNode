@@ -144,7 +144,7 @@ func readHookEvents(hours int) []hookEvent {
 	}
 	cutoff := float64(time.Now().Unix()) - float64(bounded)*3600
 	var out []hookEvent
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err == nil {
 		for _, raw := range strings.Split(string(data), "\n") {
 			if raw == "" {
@@ -197,7 +197,7 @@ func tailLines(path string) []string {
 		return nil
 	}
 	const maxTail = 256 * 1024
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return nil
 	}
@@ -251,7 +251,7 @@ func loadTLSSeen() map[string]tlsSeen {
 
 func saveTLSSeen(seen map[string]tlsSeen) {
 	dir := ovnodeStateDir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return
 	}
 	data, err := json.Marshal(seen)
@@ -264,7 +264,7 @@ func saveTLSSeen(seen map[string]tlsSeen) {
 	}
 	tmpName := tmp.Name()
 	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		_ = os.Remove(tmpName)
 		return
 	}

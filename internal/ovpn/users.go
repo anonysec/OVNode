@@ -127,8 +127,12 @@ func createUserWithCredentialsLocked(cn, certPEM, keyPEM, caPEM string, maxLogin
 			return err
 		}
 	} else if _, err := os.Stat(filepath.Join(dir, "ca.pem")); err != nil {
-		if body, err := os.ReadFile(pki.CACert()); err == nil {
-			_ = fsx.WriteFileAtomic(filepath.Join(dir, "ca.pem"), body, 0o644)
+		body, rerr := os.ReadFile(pki.CACert())
+		if rerr != nil {
+			return fmt.Errorf("read CA for %s: %w", cn, rerr)
+		}
+		if werr := fsx.WriteFileAtomic(filepath.Join(dir, "ca.pem"), body, 0o644); werr != nil {
+			return fmt.Errorf("write CA for %s: %w", cn, werr)
 		}
 	}
 	if err := store.WriteUserPolicy(pki.UsersDir(), cn, nil, maxLogins, disabled); err != nil {
@@ -326,7 +330,7 @@ func ReadUserProfile(cn string) ([]byte, error) {
 		} else if err != nil {
 			return err
 		}
-		data, err = os.ReadFile(path)
+		data, err = os.ReadFile(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 		return err
 	})
 	return data, err
@@ -355,7 +359,7 @@ func hasCertMaterial(cn string) bool {
 // readFirstFile returns the content of the first file that exists.
 func readFirstFile(paths ...string) string {
 	for _, p := range paths {
-		if data, err := os.ReadFile(p); err == nil {
+		if data, err := os.ReadFile(p); err == nil { // #nosec G304 -- path is built from fixed fsx paths and validated config
 			return strings.TrimSpace(string(data))
 		}
 	}

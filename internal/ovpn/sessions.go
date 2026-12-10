@@ -431,17 +431,19 @@ func probeManagement() bool {
 		return false
 	}
 	ok := false
-	_ = withMgmtLock(fsx.MgmtPassFile(), func() error {
+	if err := withMgmtLock(fsx.MgmtPassFile(), func() error {
 		for _, port := range managementTargets() {
 			conn, err := dialManagement(port)
 			if err != nil {
 				continue
 			}
-			conn.Close()
+			_ = conn.Close()
 			ok = true
 			return nil
 		}
 		return nil
-	})
+	}); err != nil {
+		return false
+	}
 	return ok
 }

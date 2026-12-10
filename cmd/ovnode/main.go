@@ -161,7 +161,9 @@ func runCA() {
 	if os.Getenv("AppDir") == "" {
 		if exe, err := os.Executable(); err == nil {
 			if dir := filepath.Dir(exe); dir != "" && dir != "." {
-				os.Setenv("AppDir", dir)
+				if err := os.Setenv("AppDir", dir); err != nil {
+					fmt.Fprintf(os.Stderr, "ovnode: set AppDir: %v\n", err)
+				}
 			}
 		}
 	}
@@ -384,7 +386,7 @@ func runProbeCheck() {
 			fail++
 		}
 		if resp != nil {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 		}
 		fmt.Printf("  %-7s %-32s %s\n", r.Method, r.Path, status)
 	}

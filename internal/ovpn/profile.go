@@ -28,7 +28,7 @@ type Parts struct {
 // Comment lines are dropped: the template is written for humans and a
 // comment is not an OpenVPN directive.
 func BuildTemplate(path string, p Parts) (string, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return "", err
 	}

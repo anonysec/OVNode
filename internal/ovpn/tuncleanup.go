@@ -44,6 +44,6 @@ func CleanupStaleTunDevices() {
 		}
 	}
 	for dev := range seen {
-		_ = exec.Command("ip", "link", "del", "dev", dev).Run()
+		_ = exec.Command("ip", "link", "del", "dev", dev).Run() // #nosec G204 -- fixed binary with validated arguments
 	}
 }

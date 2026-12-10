@@ -25,7 +25,7 @@ func download(url, dest string) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("status %d", resp.StatusCode)
 	}
-	out, err := os.Create(dest)
+	out, err := os.Create(dest) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return err
 	}
@@ -35,11 +35,11 @@ func download(url, dest string) error {
 }
 
 func verifySum(dir, asset string) error {
-	sums, err := os.ReadFile(filepath.Join(dir, "SHA256SUMS"))
+	sums, err := os.ReadFile(filepath.Join(dir, "SHA256SUMS")) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return err
 	}
-	data, err := os.ReadFile(filepath.Join(dir, asset))
+	data, err := os.ReadFile(filepath.Join(dir, asset)) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return err
 	}

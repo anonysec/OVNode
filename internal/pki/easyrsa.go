@@ -6,6 +6,7 @@ package pki
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 
 	"os/exec"
@@ -35,7 +36,7 @@ func runEasyRSAWithTimeout(timeout int, pkiDir string, args ...string) error {
 		return err
 	}
 	lockPath := filepath.Join(pkiDir, ".easyrsa.lock")
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return err
 	}
@@ -49,7 +50,7 @@ func runEasyRSAWithTimeout(timeout int, pkiDir string, args ...string) error {
 	cmdArgs = append(cmdArgs, args...)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, cmdArgs...)
+	cmd := exec.CommandContext(ctx, bin, cmdArgs...) // #nosec G204 -- fixed binary with validated arguments
 	cmd.Dir = EasyRSADir()
 	cmd.Env = []string{
 		"PATH=" + os.Getenv("PATH"),
@@ -77,11 +78,11 @@ func runEasyRSAWithTimeout(timeout int, pkiDir string, args ...string) error {
 }
 
 func EnsureDirTree() error {
-	if err := os.MkdirAll(PKIDir(), 0o755); err != nil {
+	if err := os.MkdirAll(PKIDir(), 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return err
 	}
 	for _, dir := range fsx.RequiredDirs() {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 			return err
 		}
 	}
@@ -129,7 +130,7 @@ func EnsureDirTree() error {
 		}
 		if fname == "serial" || fname == "crlnumber" {
 			if _, err := f.WriteString("1000\n"); err != nil {
-				f.Close()
+				_ = f.Close()
 				return err
 			}
 		}
@@ -152,8 +153,10 @@ func RepairServerKeyPerms() error {
 
 // EnsureSecretPerms repairs permissions on secret material.
 func EnsureSecretPerms() {
-	_ = fsx.SetPermissions(filepath.Join(PKIDir(), "private"), 0o700, -1, -1)
-	_ = filepath.Walk(PKIDir(), func(path string, info os.FileInfo, err error) error {
+	if err := fsx.SetPermissions(filepath.Join(PKIDir(), "private"), 0o700, -1, -1); err != nil {
+		log.Printf("pki: set private dir permissions: %v", err)
+	}
+	if err := filepath.Walk(PKIDir(), func(path string, info os.FileInfo, err error) error {
 		if err != nil || info == nil || info.IsDir() {
 			return nil
 		}
@@ -161,14 +164,22 @@ func EnsureSecretPerms() {
 			return nil
 		}
 		if info.Name() == "ca.key" || filepath.Ext(path) == ".key" {
-			_ = fsx.SetPermissions(path, 0o600, -1, -1)
+			if err := fsx.SetPermissions(path, 0o600, -1, -1); err != nil {
+				log.Printf("pki: set key permissions %s: %v", path, err)
+			}
 		}
 		if info.Name() == "tls.key" {
-			_ = fsx.SetPermissions(path, 0o600, -1, -1)
+			if err := fsx.SetPermissions(path, 0o600, -1, -1); err != nil {
+				log.Printf("pki: set tls key permissions %s: %v", path, err)
+			}
 		}
 		return nil
-	})
-	_ = fsx.SetPermissions(TLSKey(), 0o600, -1, -1)
+	}); err != nil {
+		log.Printf("pki: walk secret permissions: %v", err)
+	}
+	if err := fsx.SetPermissions(TLSKey(), 0o600, -1, -1); err != nil {
+		log.Printf("pki: set tls key permissions: %v", err)
+	}
 }
 
 func homeDir() string {
@@ -185,18 +196,18 @@ func GenTLSKey() error {
 		if !info.Mode().IsRegular() || info.Size() == 0 {
 			return fmt.Errorf("invalid TLS key at %s", path)
 		}
-		_, err := os.ReadFile(path)
+		_, err := os.ReadFile(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 		return err
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return err
 	}
-	cmd := exec.Command("openvpn", "--genkey", "secret", path)
+	cmd := exec.Command("openvpn", "--genkey", "secret", path) // #nosec G204 -- fixed binary with validated arguments
 	if err := cmd.Run(); err != nil {
 		// Fallback for older openvpn versions with --secret flag
-		cmd2 := exec.Command("openvpn", "--genkey", "--secret", path)
+		cmd2 := exec.Command("openvpn", "--genkey", "--secret", path) // #nosec G204 -- fixed binary with validated arguments
 		if err2 := cmd2.Run(); err2 != nil {
 			return err2
 		}

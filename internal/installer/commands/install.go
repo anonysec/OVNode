@@ -100,10 +100,10 @@ func Install(c *Config, runner Runner) error {
 	if c.TLSMethod != "none" {
 		scheme = "https"
 	}
-	if err := os.MkdirAll(c.DataDir(), 0o755); err != nil {
+	if err := os.MkdirAll(c.DataDir(), 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return err
 	}
-	if err := os.MkdirAll(c.LogDir, 0o755); err != nil {
+	if err := os.MkdirAll(c.LogDir, 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return err
 	}
 	if err := c.ensureOpenVPNDirs(); err != nil {
@@ -148,7 +148,9 @@ func Install(c *Config, runner Runner) error {
 	if err := c.setupNAT(runner); err != nil {
 		return err
 	}
-	_ = c.writeCron()
+	if err := c.writeCron(); err != nil {
+		fmt.Fprintf(os.Stderr, "  scheduled backup setup failed: %v\n", err)
+	}
 	if err := c.setupLogrotate(); err != nil {
 		return err
 	}
@@ -160,7 +162,9 @@ func Install(c *Config, runner Runner) error {
 	if err := c.writeSetupInfo(runner); err != nil {
 		return err
 	}
-	_ = os.WriteFile(filepath.Join(c.AppDir, installMarker), []byte(c.Version+"\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(c.AppDir, installMarker), []byte(c.Version+"\n"), 0o644); err != nil { // #nosec G306 -- config/script file, no secrets
+		fmt.Fprintf(os.Stderr, "  install marker write failed: %v\n", err)
+	}
 	stageOK("done")
 	c.successCard(schemeHost, scheme)
 	return nil
@@ -200,7 +204,7 @@ func (c *Config) printCertificate() {
 	if path == "" {
 		path = filepath.Join(c.OpenVPNRoot, "server", "pki", "issued", "server.crt")
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return
 	}
@@ -265,7 +269,9 @@ func waitHealth(url string, timeout int) bool {
 
 func (c *Config) startOpenVPN(r Runner) {
 	if hasSystemd() {
-		_ = systemctlBounded(r, "restart", c.Service)
+		if err := systemctlBounded(r, "restart", c.Service); err != nil {
+			fmt.Fprintf(os.Stderr, "  service restart failed: %v\n", err)
+		}
 	}
 }
 
@@ -285,7 +291,7 @@ func (c *Config) ensureOpenVPNDirs() error {
 		filepath.Join(data, "state"),
 	}
 	for _, d := range dirs {
-		if err := os.MkdirAll(d, 0o755); err != nil {
+		if err := os.MkdirAll(d, 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 			return err
 		}
 	}
@@ -303,5 +309,3 @@ func (c *Config) setupTLS(r Runner) error {
 	// letsencrypt/selfsigned are handled by the panel PKI flow.
 	return nil
 }
-
-var _ = strings.TrimSpace

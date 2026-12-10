@@ -53,10 +53,10 @@ ProtectHome=yes
 WantedBy=multi-user.target
 `, c.NodeName, c.AppDir, c.AppDir, c.AgentBin(), c.AppDir, c.OpenVPNRoot, c.DataBase, c.LogDir)
 	path := filepath.Join(c.systemdDir(), c.Service)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return err
 	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil { // #nosec G306 -- config/script file, no secrets
 		return err
 	}
 	_ = systemctlDirect(r, "daemon-reload")
@@ -84,10 +84,10 @@ RemainAfterExit=yes
 WantedBy=multi-user.target
 `, c.natConfigPath(), c.natConfigPath(), c.Instance, c.AppDir, c.AgentBin(), c.AgentBin())
 	path := filepath.Join(c.systemdDir(), c.NatService)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return err
 	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil { // #nosec G306 -- config/script file, no secrets
 		return err
 	}
 	_ = systemctlDirect(r, "daemon-reload")
@@ -102,14 +102,14 @@ func (c *Config) installAgentBinary() error {
 		return fmt.Errorf("the ovnode binary could not be installed")
 	}
 	dst := c.AgentBin()
-	data, err := os.ReadFile(src)
+	data, err := os.ReadFile(src) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return err
 	}
-	if err := os.WriteFile(dst, data, 0o755); err != nil {
+	if err := os.WriteFile(dst, data, 0o755); err != nil { // #nosec G306,G703 -- config/script file, no secrets; path is built from fixed fsx paths and validated config
 		return err
 	}
 	// The downloaded bootstrap copy is not the canonical binary: the tree
@@ -126,15 +126,19 @@ func (c *Config) installAgentBinary() error {
 
 func (c *Config) installCLI() {
 	src := filepath.Join(c.AppDir, "ovnode.sh")
-	data, err := os.ReadFile(src)
+	data, err := os.ReadFile(src) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
+		fmt.Fprintf(os.Stderr, "  CLI install skipped: %v\n", err)
 		return
 	}
 	binDir := envOr("BinDir", "/usr/local/bin")
-	if err := os.MkdirAll(binDir, 0o755); err != nil {
+	if err := os.MkdirAll(binDir, 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
+		fmt.Fprintf(os.Stderr, "  CLI install skipped: %v\n", err)
 		return
 	}
-	_ = os.WriteFile(filepath.Join(binDir, c.CLIName), data, 0o755)
+	if err := os.WriteFile(filepath.Join(binDir, c.CLIName), data, 0o755); err != nil { // #nosec G306,G703 -- config/script file, no secrets; path is built from fixed fsx paths and validated config
+		fmt.Fprintf(os.Stderr, "  CLI install failed: %v\n", err)
+	}
 }
 
 func (c *Config) removeCLI() {
@@ -147,5 +151,5 @@ func (c *Config) removeCLI() {
 func (c *Config) writeCron() error {
 	path := c.cronPath()
 	line := fmt.Sprintf("0 3 * * * root env AppDir=%s Instance=%s %s hook purge-stale >/dev/null 2>&1\n", c.AppDir, c.Instance, c.AgentBin())
-	return os.WriteFile(path, []byte(line), 0o644)
+	return os.WriteFile(path, []byte(line), 0o644) // #nosec G306 -- config/script file, no secrets
 }

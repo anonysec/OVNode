@@ -12,7 +12,7 @@ import (
 
 // writeEnv mirrors write_env: 0600, same keys, same order.
 func (c *Config) writeEnv() error {
-	if err := os.MkdirAll(c.AppDir, 0o755); err != nil {
+	if err := os.MkdirAll(c.AppDir, 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return err
 	}
 	var b strings.Builder
@@ -70,7 +70,7 @@ func (c *Config) writeSettings() error {
 // writeSetupInfo mirrors write_setup_info.
 func (c *Config) writeSetupInfo(runner Runner) error {
 	path := filepath.Join(c.DataDir(), "setup-info")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return err
 	}
 	scheme := "http"
@@ -92,7 +92,7 @@ func (c *Config) writeSetupInfo(runner Runner) error {
 	fmt.Fprintf(&b, "Protocol: %s\n", scheme)
 	fmt.Fprintf(&b, "API Key: %s\n", c.APIKey)
 	if cert != "" {
-		if data, err := os.ReadFile(cert); err == nil {
+		if data, err := os.ReadFile(cert); err == nil { // #nosec G304 -- path is built from fixed fsx paths and validated config
 			b.WriteString("Certificate:\n")
 			b.Write(data)
 		}

@@ -44,7 +44,7 @@ func OpenVPNIsRunning() bool {
 }
 
 func pidFileAlive(pidFile string) bool {
-	data, err := os.ReadFile(pidFile)
+	data, err := os.ReadFile(pidFile) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return false
 	}
@@ -128,7 +128,7 @@ func RestartOpenVPNChild() bool {
 }
 
 func killPidFile(pidFile string) bool {
-	data, err := os.ReadFile(pidFile)
+	data, err := os.ReadFile(pidFile) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return false
 	}

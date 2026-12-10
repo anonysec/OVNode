@@ -40,7 +40,9 @@ func ensureDependencies(r Runner) error {
 		return fmt.Errorf("openvpn and easy-rsa are missing; install them with your package manager")
 	}
 	fmt.Fprintln(os.Stderr, "  Installing OpenVPN and easy-rsa...")
-	_, _ = r.Output(update[0], update[1:]...)
+	if out, err := r.Output(update[0], update[1:]...); err != nil {
+		fmt.Fprintf(os.Stderr, "  Package index update failed (%v); continuing with cached indexes.\n%s", err, strings.TrimSpace(string(out)))
+	}
 	args := append(append([]string{}, install[1:]...), "openvpn", "easy-rsa")
 	if out, err := r.Output(install[0], args...); err != nil {
 		return fmt.Errorf("install openvpn and easy-rsa: %w\n%s", err, strings.TrimSpace(string(out)))

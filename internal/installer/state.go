@@ -33,7 +33,7 @@ func WriteUpdateState(path, phase, from, target, backup, identity string) error 
 		return err
 	}
 	b = append(b, '\n')
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".update-state-")
@@ -69,7 +69,7 @@ func WriteUpdateState(path, phase, from, target, backup, identity string) error 
 
 // ReadUpdateState reads the update state file.
 func ReadUpdateState(path string) (map[string]any, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return nil, err
 	}

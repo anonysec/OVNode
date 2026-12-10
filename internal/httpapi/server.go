@@ -344,11 +344,11 @@ func TLSMaterial() (string, string, error) {
 		if err != nil || info.IsDir() {
 			return "", "", fmt.Errorf("TLS %s missing or unreadable: %s — refusing to start without TLS", label, path)
 		}
-		f, err := os.Open(path)
+		f, err := os.Open(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 		if err != nil {
 			return "", "", fmt.Errorf("TLS %s missing or unreadable: %s — refusing to start without TLS", label, path)
 		}
-		f.Close()
+		_ = f.Close()
 	}
 	return cert, key, nil
 }
@@ -400,7 +400,7 @@ func printSetupIfFirstBoot() bool {
 		fmt.Println("API Key fingerprint:", keyFingerprint(key))
 	}
 	fmt.Println("Certificate:")
-	if data, err := os.ReadFile(certFile); err == nil {
+	if data, err := os.ReadFile(certFile); err == nil { // #nosec G304 -- path is built from fixed fsx paths and validated config
 		fmt.Print(string(data))
 	}
 	return true
@@ -409,8 +409,13 @@ func printSetupIfFirstBoot() bool {
 // markSetupPrinted records that the first successful serve has happened.
 func markSetupPrinted() {
 	marker := setupPrintedPath()
-	_ = os.MkdirAll(filepath.Dir(marker), 0o700)
-	_ = os.WriteFile(marker, []byte(time.Now().UTC().Format(time.RFC3339)), 0o600)
+	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
+		logging.Error("create setup marker dir: %v", err)
+		return
+	}
+	if err := os.WriteFile(marker, []byte(time.Now().UTC().Format(time.RFC3339)), 0o600); err != nil {
+		logging.Error("write setup marker: %v", err)
+	}
 }
 
 // Run starts the agent.

@@ -49,17 +49,17 @@ func InlineBundlePath(cn string) string {
 // serial.
 func lockPKI() (func(), error) {
 	path := filepath.Join(PKIDir(), ".issue.lock")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return func() {}, err
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		f.Close()
+		_ = f.Close()
 		return func() {}, err
 	}
 	return func() {
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-		f.Close()
+		_ = f.Close()
 	}, nil
 }
 
@@ -163,7 +163,7 @@ func revokeCertByCN(cn string) error {
 		}
 	}
 	for _, path := range []string{IssuedCertPath(cn), filepath.Join(UsersDir(), cn, "cert.pem"), filepath.Join(UsersDir(), cn, "client.ovpn")} {
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 		if os.IsNotExist(err) {
 			continue
 		}
@@ -339,7 +339,7 @@ func RenewServerCert() error {
 // The Python agent shelled out to `openssl x509 -enddate`; crypto/x509 reads
 // the same field without the fork.
 func CertExpiry(path string) string {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return ""
 	}

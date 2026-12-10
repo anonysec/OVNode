@@ -232,7 +232,7 @@ func (c *Config) anyNodeUnit() bool {
 // EnvGet mirrors lib.sh env_get.
 func (c *Config) EnvGet(key string) string {
 	path := filepath.Join(c.AppDir, ".env")
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return ""
 	}

@@ -46,7 +46,7 @@ func Assets() []Asset {
 // Write installs every embedded script into dir. The rename keeps a running
 // bash script readable: it reads by offset, so an in-place rewrite corrupts it.
 func Write(dir string) ([]string, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return nil, err
 	}
 	// Stage every file first, then rename, so a failure leaves no half set.
@@ -60,30 +60,30 @@ func Write(dir string) ([]string, error) {
 		tmp, err := os.CreateTemp(dir, "."+a.Name+".*")
 		if err != nil {
 			for _, st := range stageds {
-				os.Remove(st.tmp)
+				_ = os.Remove(st.tmp)
 			}
 			return nil, err
 		}
 		name := tmp.Name()
 		if _, err := tmp.Write(a.Body); err != nil {
-			tmp.Close()
-			os.Remove(name)
+			_ = tmp.Close()
+			_ = os.Remove(name)
 			for _, st := range stageds {
-				os.Remove(st.tmp)
+				_ = os.Remove(st.tmp)
 			}
 			return nil, err
 		}
 		if err := tmp.Close(); err != nil {
-			os.Remove(name)
+			_ = os.Remove(name)
 			for _, st := range stageds {
-				os.Remove(st.tmp)
+				_ = os.Remove(st.tmp)
 			}
 			return nil, err
 		}
 		if err := os.Chmod(name, a.Mode); err != nil {
-			os.Remove(name)
+			_ = os.Remove(name)
 			for _, st := range stageds {
-				os.Remove(st.tmp)
+				_ = os.Remove(st.tmp)
 			}
 			return nil, err
 		}
@@ -93,7 +93,7 @@ func Write(dir string) ([]string, error) {
 	for _, st := range stageds {
 		if err := os.Rename(st.tmp, st.path); err != nil {
 			for _, s2 := range stageds {
-				os.Remove(s2.tmp)
+				_ = os.Remove(s2.tmp)
 			}
 			return written, err
 		}

@@ -72,5 +72,5 @@ func SaveLimitPolicy(policy LimitPolicy) error {
 	if err := fsx.WriteFileAtomic(LimitPolicyPath(), []byte(string(normalized)+"\n"), 0o644); err != nil {
 		return err
 	}
-	return os.Chmod(LimitPolicyPath(), 0o644)
+	return os.Chmod(LimitPolicyPath(), 0o644) // #nosec G302 -- public/runtime-readable file
 }

@@ -250,17 +250,25 @@ func applySettingsPatch(patch SettingsPatch) (ChangeConfigResult, error) {
 	}
 	if policyChanged {
 		if err := settings.SaveLimitPolicy(newPolicy); err != nil {
-			_ = settings.Save(old)
+			if rerr := settings.Save(old); rerr != nil {
+				logging.Event(fsx.LogFile(), "config: restore settings after policy failure: %v", rerr)
+			}
 			return ChangeConfigResult{}, err
 		}
 	}
 	rollback := func() {
-		_ = settings.Save(old)
+		if err := settings.Save(old); err != nil {
+			logging.Event(fsx.LogFile(), "config: restore settings: %v", err)
+		}
 		if policyChanged {
-			_ = settings.SaveLimitPolicy(oldPolicy)
+			if err := settings.SaveLimitPolicy(oldPolicy); err != nil {
+				logging.Event(fsx.LogFile(), "config: restore policy: %v", err)
+			}
 		}
 		EnsureServerConf()
-		_ = EnsureClientTemplate()
+		if err := EnsureClientTemplate(); err != nil {
+			logging.Event(fsx.LogFile(), "config: restore client template: %v", err)
+		}
 		invalidateCachedOVPN()
 	}
 	EnsureServerConf()
@@ -318,9 +326,13 @@ func applyConfigChange(c cfgChange) (ChangeConfigResult, error) {
 		return ChangeConfigResult{}, err
 	}
 	rollback := func() {
-		_ = settings.Save(old)
+		if err := settings.Save(old); err != nil {
+			logging.Event(fsx.LogFile(), "config: restore settings: %v", err)
+		}
 		EnsureServerConf()
-		_ = EnsureClientTemplate()
+		if err := EnsureClientTemplate(); err != nil {
+			logging.Event(fsx.LogFile(), "config: restore client template: %v", err)
+		}
 		invalidateCachedOVPN()
 	}
 	if EnsureServerConf() {

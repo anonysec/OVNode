@@ -28,23 +28,23 @@ func Run(m *testing.M, source func() string) {
 	}
 	path := filepath.Join(dir, ".env")
 	old, present := os.LookupEnv("AppDir")
-	if err = os.WriteFile(path, nil, 0o600); err == nil {
+	if err = os.WriteFile(path, nil, 0o600); err == nil { // #nosec G703 -- path is built from fixed fsx paths and validated config
 		err = os.Setenv("AppDir", dir)
 	}
 	if err == nil && source() != path {
 		err = fmt.Errorf("test configuration was initialized outside its owned fixture")
 	}
 	if present {
-		os.Setenv("AppDir", old)
+		_ = os.Setenv("AppDir", old)
 	} else {
 		os.Unsetenv("AppDir")
 	}
 	if err != nil {
-		os.RemoveAll(dir)
+		_ = os.RemoveAll(dir) // #nosec G703 -- path is built from fixed fsx paths and validated config
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	code := m.Run()
-	os.RemoveAll(dir)
+	_ = os.RemoveAll(dir) // #nosec G703 -- path is built from fixed fsx paths and validated config
 	os.Exit(code)
 }

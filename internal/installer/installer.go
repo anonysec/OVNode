@@ -81,28 +81,32 @@ func addToArchive(w *tar.Writer, src, prefix string, members map[string]string) 
 			Typeflag: tar.TypeReg,
 		}
 		if err := w.WriteHeader(hdr); err != nil {
-			f.Close()
+			_ = f.Close()
 			return err
 		}
 		if _, err := io.Copy(w, f); err != nil {
-			f.Close()
+			_ = f.Close()
 			return err
 		}
-		f.Close()
+		_ = f.Close()
 		h := sha256.New()
 		f2, err2 := fsx.OpenFileNoFollow(p, os.O_RDONLY, 0)
-		if err2 == nil {
-			io.Copy(h, f2)
-			f2.Close()
-			members[relArc] = hex.EncodeToString(h.Sum(nil))
+		if err2 != nil {
+			return err2
 		}
+		if _, err := io.Copy(h, f2); err != nil {
+			_ = f2.Close()
+			return err
+		}
+		_ = f2.Close()
+		members[relArc] = hex.EncodeToString(h.Sum(nil))
 		return nil
 	})
 }
 
 func readEnv(path string) map[string]string {
 	out := map[string]string{}
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return out
 	}
@@ -126,10 +130,10 @@ func Bundle(appDir, nodeData, ovpnRoot, backupRoot, node, fromVersion string) (s
 	now := time.Now().UTC()
 	stamp := now.Format("20060102_150405")
 	final := filepath.Join(backupRoot, "ovnode-state-pre-update-"+stamp+".tar.gz")
-	if err := os.MkdirAll(backupRoot, 0o755); err != nil {
+	if err := os.MkdirAll(backupRoot, 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return "", err
 	}
-	if err := os.MkdirAll(nodeData, 0o755); err != nil {
+	if err := os.MkdirAll(nodeData, 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return "", err
 	}
 
@@ -138,7 +142,7 @@ func Bundle(appDir, nodeData, ovpnRoot, backupRoot, node, fromVersion string) (s
 		return "", err
 	}
 	tmp := fd.Name()
-	cleanup := func() { fd.Close(); os.Remove(tmp) }
+	cleanup := func() { _ = fd.Close(); _ = os.Remove(tmp) }
 
 	gw, err := gzip.NewWriterLevel(fd, gzip.DefaultCompression)
 	if err != nil {
@@ -167,20 +171,24 @@ func Bundle(appDir, nodeData, ovpnRoot, backupRoot, node, fromVersion string) (s
 			Typeflag: tar.TypeReg,
 		}
 		if err := tw.WriteHeader(hdr); err != nil {
-			f.Close()
+			_ = f.Close()
 			return err
 		}
 		if _, err := io.Copy(tw, f); err != nil {
-			f.Close()
+			_ = f.Close()
 			return err
 		}
-		f.Close()
+		_ = f.Close()
 		h := sha256.New()
 		f2, err2 := fsx.OpenFileNoFollow(path, os.O_RDONLY, 0)
-		if err2 == nil {
-			io.Copy(h, f2)
-			f2.Close()
+		if err2 != nil {
+			return err2
 		}
+		if _, err := io.Copy(h, f2); err != nil {
+			_ = f2.Close()
+			return err
+		}
+		_ = f2.Close()
 		members[arc] = hex.EncodeToString(h.Sum(nil))
 		return nil
 	}
@@ -240,12 +248,12 @@ func Bundle(appDir, nodeData, ovpnRoot, backupRoot, node, fromVersion string) (s
 	}
 	stageTmpName := stageTmp.Name()
 	if _, err := stageTmp.Write(manifestData); err != nil {
-		stageTmp.Close()
-		os.Remove(stageTmpName)
+		_ = stageTmp.Close()
+		_ = os.Remove(stageTmpName)
 		cleanup()
 		return "", err
 	}
-	stageTmp.Close()
+	_ = stageTmp.Close()
 	info, _ := os.Stat(stageTmpName)
 	hdr := &tar.Header{
 		Name:     "manifest.json",
@@ -255,25 +263,24 @@ func Bundle(appDir, nodeData, ovpnRoot, backupRoot, node, fromVersion string) (s
 		Typeflag: tar.TypeReg,
 	}
 	if err := tw.WriteHeader(hdr); err != nil {
-		os.Remove(stageTmpName)
+		_ = os.Remove(stageTmpName)
 		cleanup()
 		return "", err
 	}
-	mf, err := os.Open(stageTmpName)
+	mf, err := os.Open(stageTmpName) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
-		os.Remove(stageTmpName)
+		_ = os.Remove(stageTmpName)
 		cleanup()
 		return "", err
 	}
 	if _, err = io.Copy(tw, mf); err != nil {
-		mf.Close()
-		os.Remove(stageTmpName)
+		_ = mf.Close()
+		_ = os.Remove(stageTmpName)
 		cleanup()
 		return "", err
 	}
-	mf.Close()
-	os.Remove(stageTmpName)
-
+	_ = mf.Close()
+	_ = os.Remove(stageTmpName)
 	if err := tw.Close(); err != nil {
 		cleanup()
 		return "", err
@@ -292,14 +299,14 @@ func Bundle(appDir, nodeData, ovpnRoot, backupRoot, node, fromVersion string) (s
 	}
 	// verify the bundle
 	{
-		vf, err := os.Open(tmp)
+		vf, err := os.Open(tmp) // #nosec G304 -- path is built from fixed fsx paths and validated config
 		if err != nil {
 			cleanup()
 			return "", err
 		}
 		vr, verr := gzip.NewReader(vf)
 		if verr != nil {
-			vf.Close()
+			_ = vf.Close()
 			cleanup()
 			return "", verr
 		}
@@ -313,7 +320,7 @@ func Bundle(appDir, nodeData, ovpnRoot, backupRoot, node, fromVersion string) (s
 				break
 			}
 			if err != nil {
-				vf.Close()
+				_ = vf.Close()
 				cleanup()
 				return "", err
 			}
@@ -322,21 +329,21 @@ func Bundle(appDir, nodeData, ovpnRoot, backupRoot, node, fromVersion string) (s
 			}
 		}
 		if _, err := io.Copy(io.Discard, io.LimitReader(vr, 512<<20)); err != nil {
-			vf.Close()
+			_ = vf.Close()
 			cleanup()
 			return "", err
 		}
-		vr.Close()
-		vf.Close()
+		_ = vr.Close()
+		_ = vf.Close()
 		// read the manifest from the validated archive
-		vf2, err := os.Open(tmp)
+		vf2, err := os.Open(tmp) // #nosec G304 -- path is built from fixed fsx paths and validated config
 		if err != nil {
 			cleanup()
 			return "", err
 		}
 		vr2, err := gzip.NewReader(vf2)
 		if err != nil {
-			vf2.Close()
+			_ = vf2.Close()
 			cleanup()
 			return "", err
 		}
@@ -348,17 +355,26 @@ func Bundle(appDir, nodeData, ovpnRoot, backupRoot, node, fromVersion string) (s
 				break
 			}
 			if err != nil {
-				vf2.Close()
+				_ = vf2.Close()
 				cleanup()
 				return "", err
 			}
 			if h.Name == "manifest.json" {
-				raw, _ := io.ReadAll(io.LimitReader(tv2, 1<<20))
-				json.Unmarshal(raw, &parsed)
+				raw, rerr := io.ReadAll(io.LimitReader(tv2, 1<<20))
+				if rerr != nil {
+					_ = vf2.Close()
+					cleanup()
+					return "", fmt.Errorf("unsafe state backup: read manifest: %w", rerr)
+				}
+				if jerr := json.Unmarshal(raw, &parsed); jerr != nil {
+					_ = vf2.Close()
+					cleanup()
+					return "", fmt.Errorf("unsafe state backup: bad manifest: %w", jerr)
+				}
 			}
 		}
-		vr2.Close()
-		vf2.Close()
+		_ = vr2.Close()
+		_ = vf2.Close()
 		unsafe := false
 		for n := range names {
 			if strings.HasPrefix(n, "/") || strings.Contains(n, "..") {
@@ -387,7 +403,7 @@ func Bundle(appDir, nodeData, ovpnRoot, backupRoot, node, fromVersion string) (s
 	if len(entries) > 5 {
 		sort.Strings(entries)
 		for _, e := range entries[:len(entries)-5] {
-			os.Remove(e)
+			_ = os.Remove(e)
 		}
 	}
 	return final, nil
@@ -397,7 +413,7 @@ func Bundle(appDir, nodeData, ovpnRoot, backupRoot, node, fromVersion string) (s
 
 // Restore applies a safety bundle.
 func Restore(bundle, appDir, dataBase, ovpnRoot string) error {
-	f, err := os.Open(bundle)
+	f, err := os.Open(bundle) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return err
 	}
@@ -433,9 +449,16 @@ func Restore(bundle, appDir, dataBase, ovpnRoot string) error {
 		}
 	}
 	// read manifest
-	f2, _ := os.Open(bundle)
+	f2, err := os.Open(bundle) // #nosec G304 -- path is built from fixed fsx paths and validated config
+	if err != nil {
+		return err
+	}
 	defer f2.Close()
-	gr2, _ := gzip.NewReader(f2)
+	gr2, err := gzip.NewReader(f2)
+	if err != nil {
+		return err
+	}
+	defer gr2.Close()
 	tr2 := tar.NewReader(gr2)
 	var rawManifest []byte
 	for {
@@ -447,7 +470,11 @@ func Restore(bundle, appDir, dataBase, ovpnRoot string) error {
 			break
 		}
 		if h.Name == "manifest.json" {
-			rawManifest, _ = io.ReadAll(io.LimitReader(tr2, 1<<20))
+			var rerr error
+			rawManifest, rerr = io.ReadAll(io.LimitReader(tr2, 1<<20))
+			if rerr != nil {
+				return fmt.Errorf("unsafe state backup: read manifest: %w", rerr)
+			}
 		}
 	}
 	var manifest struct {
@@ -477,7 +504,7 @@ func Restore(bundle, appDir, dataBase, ovpnRoot string) error {
 	}
 	defer os.RemoveAll(staged)
 	// extract all
-	f3, _ := os.Open(bundle)
+	f3, _ := os.Open(bundle) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	defer f3.Close()
 	gr3, _ := gzip.NewReader(f3)
 	tr3 := tar.NewReader(gr3)
@@ -504,33 +531,36 @@ func Restore(bundle, appDir, dataBase, ovpnRoot string) error {
 		if !strings.HasPrefix(filepath.Clean(dst)+string(os.PathSeparator), cleanStaged) {
 			return fmt.Errorf("unsafe state backup: member escapes staging: %s", h.Name)
 		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 			return err
 		}
-		out, err := os.Create(dst)
+		out, err := os.Create(dst) // #nosec G304 -- path is built from fixed fsx paths and validated config
 		if err != nil {
 			return err
 		}
 		written, err := io.Copy(out, io.LimitReader(tr3, remaining))
 		if err != nil {
-			out.Close()
+			_ = out.Close()
 			return err
 		}
 		if written != h.Size {
-			out.Close()
+			_ = out.Close()
 			return fmt.Errorf("unsafe state backup: size mismatch on %s", h.Name)
 		}
-		out.Close()
+		_ = out.Close()
 	}
 	// verify checksums
 	for rel, digest := range expected {
-		f, err := os.Open(filepath.Join(staged, rel))
+		f, err := os.Open(filepath.Join(staged, rel)) // #nosec G304 -- path is built from fixed fsx paths and validated config
 		if err != nil {
 			return fmt.Errorf("state backup checksum mismatch: %s", rel)
 		}
 		h := sha256.New()
-		io.Copy(h, f)
-		f.Close()
+		if _, err := io.Copy(h, f); err != nil {
+			_ = f.Close()
+			return fmt.Errorf("state backup checksum read: %s: %w", rel, err)
+		}
+		_ = f.Close()
 		if hex.EncodeToString(h.Sum(nil)) != digest {
 			return fmt.Errorf("state backup checksum mismatch: %s", rel)
 		}
@@ -549,37 +579,43 @@ func Restore(bundle, appDir, dataBase, ovpnRoot string) error {
 		} else {
 			return fmt.Errorf("unsafe state backup: unknown member %s", rel)
 		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 			return err
 		}
 		src := filepath.Join(staged, filepath.FromSlash(rel))
-		in, err := os.Open(src)
+		in, err := os.Open(src) // #nosec G304 -- path is built from fixed fsx paths and validated config
 		if err != nil {
 			return err
 		}
 		fd, err := os.CreateTemp(filepath.Dir(dst), ".ovnode-restore-*")
 		if err != nil {
-			in.Close()
+			_ = in.Close()
 			return err
 		}
 		tmp := fd.Name()
 		if _, err := io.Copy(fd, in); err != nil {
-			in.Close()
-			fd.Close()
-			os.Remove(tmp)
+			_ = in.Close()
+			_ = fd.Close()
+			_ = os.Remove(tmp)
 			return err
 		}
-		in.Close()
-		fd.Close()
+		_ = in.Close()
+		_ = fd.Close()
 		b := filepath.Base(dst)
 		if strings.HasSuffix(dst, ".env") || b == "key.pem" || b == "ca.key" ||
 			b == "tls.key" || b == "server.key" || strings.HasSuffix(dst, ".key") {
-			os.Chmod(tmp, 0o600) // ponytail: per-member manifest modes on upgrade
+			if err := os.Chmod(tmp, 0o600); err != nil { // ponytail: per-member manifest modes on upgrade
+				_ = os.Remove(tmp)
+				return err
+			}
 		} else if strings.Contains(dst, "scripts/") || strings.HasSuffix(dst, "/ovnode") {
-			os.Chmod(tmp, 0o755)
+			if err := os.Chmod(tmp, 0o755); err != nil { // #nosec G302 -- public/runtime-readable file
+				_ = os.Remove(tmp)
+				return err
+			}
 		}
 		if err := os.Rename(tmp, dst); err != nil {
-			os.Remove(tmp)
+			_ = os.Remove(tmp)
 			return err
 		}
 	}

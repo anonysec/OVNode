@@ -159,7 +159,9 @@ func (s *Server) handleRenewCert(w http.ResponseWriter, r *http.Request) {
 		writeFail(w, "Server certificate renewal failed — check the node logs")
 		return
 	}
-	_ = pki.RepairServerKeyPerms()
+	if err := pki.RepairServerKeyPerms(); err != nil {
+		logging.Error("repair server key permissions: %v", err)
+	}
 	if !ovpn.RestartOpenVPN() {
 		writeFail(w, "Certificate renewed, but OpenVPN did not restart — restart it manually")
 		return

@@ -66,12 +66,12 @@ func WriteUserPolicy(usersDir, cn string, name *string, limit *int, disabled *bo
 		if err := fsx.WriteFileAtomic(filepath.Join(dir, "state"), []byte(body), 0o640); err != nil {
 			return err
 		}
-		f, err := os.Open(dir)
+		f, err := os.Open(dir) // #nosec G304 -- path is built from fixed fsx paths and validated config
 		if err != nil {
 			return err
 		}
 		err = f.Sync()
-		f.Close()
+		_ = f.Close()
 		if err != nil {
 			return err
 		}

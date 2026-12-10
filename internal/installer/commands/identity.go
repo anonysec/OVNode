@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-
-	"ovnode/internal/fsx"
 )
 
 func (c *Config) ensureRuntimeIdentity(r Runner) error {
@@ -70,7 +68,7 @@ func (c *Config) ensureRuntimeIdentity(r Runner) error {
 }
 
 func readServerConfUserGroup(root string) (string, string) {
-	data, err := os.ReadFile(filepath.Join(root, "server", "server.conf"))
+	data, err := os.ReadFile(filepath.Join(root, "server", "server.conf")) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return "", ""
 	}
@@ -148,14 +146,12 @@ func (c *Config) fetchRelease(dest string) error {
 	if err := verifySum(work, asset); err != nil {
 		return fmt.Errorf("checksum verification failed for %s (v%s): %w", asset, c.Version, err)
 	}
-	if err := os.MkdirAll(c.AppDir, 0o755); err != nil {
+	if err := os.MkdirAll(c.AppDir, 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return err
 	}
-	data, err := os.ReadFile(filepath.Join(work, asset))
+	data, err := os.ReadFile(filepath.Join(work, asset)) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(dest, data, 0o755)
+	return os.WriteFile(dest, data, 0o755) // #nosec G306,G703 -- config/script file, no secrets; path is built from fixed fsx paths and validated config
 }
-
-var _ = fsx.EnvOr

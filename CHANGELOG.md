@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.0.27 - 2026-12-10
+
+- Fixed: backup and restore checksum reads now fail instead of hashing a short
+  file; manifest read/parse errors are returned.
+- Fixed: installer state, operation-lock, cron and CLI write failures are
+  returned or reported instead of ignored.
+- Fixed: PKI permission and certificate-archive failures are logged; a user CA
+  that cannot be written fails user creation instead of producing a broken
+  bundle.
+- Fixed: management password generation aborts if the RNG fails instead of
+  writing a weak password.
+- Security: gosec is clean; intentional root-installer permissions and fixed
+  paths carry documented `#nosec` justifications.
+- Client `.ovpn` output is unchanged.
+
 ## 2.0.26 - 2026-12-10
 
 - Close management sockets gracefully after status and kill batches. The

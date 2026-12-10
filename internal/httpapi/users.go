@@ -390,15 +390,17 @@ func (s *Server) handlePushPKI(w http.ResponseWriter, r *http.Request) {
 		restore := func(n int) {
 			for j := 0; j < n; j++ {
 				if files[j].existed {
-					_ = fsx.WriteFileAtomic(files[j].path, files[j].old, files[j].perm)
-				} else {
-					_ = os.Remove(files[j].path)
+					if err := fsx.WriteFileAtomic(files[j].path, files[j].old, files[j].perm); err != nil {
+						logging.Error("restore %s: %v", files[j].path, err)
+					}
+				} else if err := os.Remove(files[j].path); err != nil && !os.IsNotExist(err) {
+					logging.Error("remove %s: %v", files[j].path, err)
 				}
 			}
 		}
 		written := 0
 		for i := range files {
-			if err := os.MkdirAll(filepath.Dir(files[i].path), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(files[i].path), 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 				restore(written)
 				return err
 			}
@@ -432,6 +434,8 @@ func (s *Server) handlePushPKI(w http.ResponseWriter, r *http.Request) {
 	if ovpn.OpenVPNIsRunning() {
 		reloaded = ovpn.ReloadOpenVPN()
 	}
-	_ = pki.RepairServerKeyPerms()
+	if err := pki.RepairServerKeyPerms(); err != nil {
+		logging.Error("repair server key permissions: %v", err)
+	}
 	writeOK(w, "PKI stored", map[string]any{"reloaded": reloaded})
 }

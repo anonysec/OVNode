@@ -312,8 +312,6 @@ func FixRuntimePermissions(openvpnRoot string) error {
 // sessions/usage flat files, the log file and rotated logs, the PKI walk,
 // and tls.key + mgmt password.
 func fixRuntimeSpecial(openvpnRoot, pkiDir string, gid int) error {
-	legacy := filepath.Join(openvpnRoot, "ovnode")
-	_ = legacy
 	for _, dir := range []string{fsx.SessionsDir(), fsx.UsageDir()} {
 		if err := repairRuntimeDir(dir, 0o770|os.ModeSetgid, gid); err != nil {
 			return err

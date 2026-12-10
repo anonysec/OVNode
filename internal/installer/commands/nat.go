@@ -11,7 +11,7 @@ func (c *Config) setupNAT(r Runner) error {
 	natEnabled := !c.NoNAT
 	natConfigPath := c.natConfigPath()
 	if natEnabled {
-		if data, err := os.ReadFile(natConfigPath); err == nil {
+		if data, err := os.ReadFile(natConfigPath); err == nil { // #nosec G304 -- path is built from fixed fsx paths and validated config
 			for _, line := range strings.Split(string(data), "\n") {
 				if strings.HasPrefix(line, "VpnNatEnabled=") {
 					v := strings.TrimSpace(strings.Trim(strings.TrimPrefix(line, "VpnNatEnabled="), `"`))
@@ -23,10 +23,10 @@ func (c *Config) setupNAT(r Runner) error {
 		}
 	}
 	content := fmt.Sprintf("# OVNode NAT configuration (managed by install.sh)\nVpnNatEnabled=%d\nVpnPrimaryPort=%s\nVpnExtraPorts=%s\n", b2i(natEnabled), c.VPNSport, c.ExtraPorts)
-	if err := os.MkdirAll("/etc/default", 0o755); err != nil {
+	if err := os.MkdirAll("/etc/default", 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return err
 	}
-	if err := os.WriteFile(natConfigPath, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(natConfigPath, []byte(content), 0o644); err != nil { // #nosec G306 -- config/script file, no secrets
 		return err
 	}
 	if !natEnabled {
@@ -37,13 +37,15 @@ func (c *Config) setupNAT(r Runner) error {
 	if c.IPv6 {
 		sysctl += "net.ipv6.conf.all.forwarding = 1\n"
 	}
-	if err := os.MkdirAll("/etc/sysctl.d", 0o755); err != nil {
+	if err := os.MkdirAll("/etc/sysctl.d", 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return err
 	}
-	if err := os.WriteFile(c.sysctlPath(), []byte(sysctl), 0o644); err != nil {
+	if err := os.WriteFile(c.sysctlPath(), []byte(sysctl), 0o644); err != nil { // #nosec G306 -- config/script file, no secrets
 		return err
 	}
-	_ = r.Run("sysctl", "-p", c.sysctlPath())
+	if err := r.Run("sysctl", "-p", c.sysctlPath()); err != nil {
+		fmt.Fprintf(os.Stderr, "  sysctl apply failed (%v); forwarding may stay disabled until reboot\n", err)
+	}
 	return r.Run(c.AgentBin(), "nat", "apply")
 }
 
@@ -55,7 +57,7 @@ func b2i(b bool) int {
 }
 
 func (c *Config) setupLogrotate() error {
-	if err := os.MkdirAll("/etc/logrotate.d", 0o755); err != nil {
+	if err := os.MkdirAll("/etc/logrotate.d", 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return err
 	}
 	// The OpenVPN children are supervised by the agent (no separate unit), so
@@ -84,7 +86,7 @@ func (c *Config) setupLogrotate() error {
     copytruncate
 }
 `, c.OpenVPNRoot, hookLog)
-	if err := os.WriteFile(c.logrotatePath(), []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(c.logrotatePath(), []byte(content), 0o644); err != nil { // #nosec G306 -- config/script file, no secrets
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "  # %s\n", hookLog)
@@ -97,19 +99,33 @@ func (c *Config) openFirewall(r Runner) {
 		ports = append(ports, strings.Split(c.ExtraPorts, ",")...)
 	}
 	if err := r.Run("ufw", "status"); err == nil {
-		_ = r.Run("ufw", "allow", c.Port+"/tcp")
+		if err := r.Run("ufw", "allow", c.Port+"/tcp"); err != nil {
+			fmt.Fprintf(os.Stderr, "  ufw allow %s/tcp failed: %v\n", c.Port, err)
+		}
 		for _, p := range ports {
-			_ = r.Run("ufw", "allow", p+"/udp")
-			_ = r.Run("ufw", "allow", p+"/tcp")
+			if err := r.Run("ufw", "allow", p+"/udp"); err != nil {
+				fmt.Fprintf(os.Stderr, "  ufw allow %s/udp failed: %v\n", p, err)
+			}
+			if err := r.Run("ufw", "allow", p+"/tcp"); err != nil {
+				fmt.Fprintf(os.Stderr, "  ufw allow %s/tcp failed: %v\n", p, err)
+			}
 		}
 		return
 	}
 	if err := r.Run("firewall-cmd", "--state"); err == nil {
-		_ = r.Run("firewall-cmd", "--permanent", "--add-port="+c.Port+"/tcp")
-		for _, p := range ports {
-			_ = r.Run("firewall-cmd", "--permanent", "--add-port="+p+"/udp")
-			_ = r.Run("firewall-cmd", "--permanent", "--add-port="+p+"/tcp")
+		if err := r.Run("firewall-cmd", "--permanent", "--add-port="+c.Port+"/tcp"); err != nil {
+			fmt.Fprintf(os.Stderr, "  firewalld open %s/tcp failed: %v\n", c.Port, err)
 		}
-		_ = r.Run("firewall-cmd", "--reload")
+		for _, p := range ports {
+			if err := r.Run("firewall-cmd", "--permanent", "--add-port="+p+"/udp"); err != nil {
+				fmt.Fprintf(os.Stderr, "  firewalld open %s/udp failed: %v\n", p, err)
+			}
+			if err := r.Run("firewall-cmd", "--permanent", "--add-port="+p+"/tcp"); err != nil {
+				fmt.Fprintf(os.Stderr, "  firewalld open %s/tcp failed: %v\n", p, err)
+			}
+		}
+		if err := r.Run("firewall-cmd", "--reload"); err != nil {
+			fmt.Fprintf(os.Stderr, "  firewalld reload failed: %v\n", err)
+		}
 	}
 }

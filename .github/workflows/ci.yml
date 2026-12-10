@@ -46,7 +46,9 @@ jobs:
           # Pinned: bump deliberately (Dependabot does not track go install).
           go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
           go install golang.org/x/tools/cmd/deadcode@v0.52.0
-          test -z "$(deadcode -test ./... 2>&1)"
+          out="$(deadcode -test ./... 2>&1)"; st=$?
+          if [ $st -ne 0 ] || [ -n "$out" ]; then echo "$out"; exit 1; fi
+          gosec ./...
       - name: Shellcheck
         run: shellcheck -S warning internal/assets/install.sh internal/assets/lib.sh internal/assets/ovnode.sh scripts/smoke-test.sh
       - name: Contract drift check

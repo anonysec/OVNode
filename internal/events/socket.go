@@ -90,7 +90,7 @@ func Listen(ctx context.Context, h *Hub, sessions func() (any, error)) error {
 		return nil
 	}
 	setSocketErr(nil)
-	if err := os.Chmod(path, 0o660); err != nil {
+	if err := os.Chmod(path, 0o660); err != nil { // #nosec G302 -- public/runtime-readable file
 		logging.Warn("events: socket chmod: %v", err)
 	}
 	if gid := vpnGroupGID(); gid > 0 {
@@ -99,7 +99,7 @@ func Listen(ctx context.Context, h *Hub, sessions func() (any, error)) error {
 		}
 	}
 	defer func() {
-		conn.Close()
+		_ = conn.Close()
 		_ = os.Remove(path)
 	}()
 
@@ -178,9 +178,11 @@ func send(body []byte) error {
 		return nil
 	}
 	defer conn.Close()
-	_ = conn.SetWriteDeadline(time.Now().Add(datagramDeadline))
-	_, _ = conn.Write(body)
-	return nil
+	if err := conn.SetWriteDeadline(time.Now().Add(datagramDeadline)); err != nil {
+		return err
+	}
+	_, err = conn.Write(body)
+	return err
 }
 
 type killRequest struct {

@@ -297,7 +297,9 @@ func connectLocked(
 				}
 				newest, ok := newestSession(sessions)
 				if ok && isDigits(newest.ClientID) && newest.BytesReceived+newest.BytesSent == 0 {
-					_ = queueKill(safeCN, newest)
+					if err := queueKill(safeCN, newest); err != nil {
+						logging.Event(cfg.LogFile, "CN=%s queue RECLAIM kill failed: %v", safeCN, err)
+					}
 					logging.Event(cfg.LogFile,
 						"CN=%s ip=%s:%s pool=%s limit=%d status=%d; RECLAIM queued client-kill cid=%s (zero-byte)",
 						safeCN, safeIP, safePort, orNone(poolIP), limit, count, newest.ClientID)

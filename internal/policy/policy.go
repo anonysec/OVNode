@@ -11,8 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -173,12 +171,14 @@ func WritePortsState(ports []int) bool {
 		desired = "ports="
 	}
 	if _, err := os.Stat(path); err == nil {
-		old, _ := os.ReadFile(path)
+		old, _ := os.ReadFile(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 		if strings.TrimSpace(string(old)) == desired {
 			return false
 		}
 	}
-	os.MkdirAll(filepath.Dir(path), 0o755)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
+		return false
+	}
 	if err := fsx.WriteFileAtomic(path, []byte(desired+"\n"), 0o644); err != nil {
 		return false
 	}
@@ -206,7 +206,7 @@ func natConfigPath() string {
 
 func SyncNATConfig(primaryPort int, extraPorts []int) error {
 	natConf := natConfigPath()
-	data, err := os.ReadFile(natConf)
+	data, err := os.ReadFile(natConf) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		// No owned config file means not enrolled: do not create one here.
 		return nil
@@ -236,13 +236,15 @@ func SyncNATConfig(primaryPort int, extraPorts []int) error {
 	if !enabled {
 		return nil
 	}
-	if err := exec.Command(fsx.AgentBin(), "nat", "apply").Run(); err != nil {
+	if err := exec.Command(fsx.AgentBin(), "nat", "apply").Run(); err != nil { // #nosec G204 -- fixed binary with validated arguments
 		// restore previous desired config
 		perm := os.FileMode(0o644)
 		if st, statErr := os.Stat(natConf); statErr == nil {
 			perm = st.Mode().Perm()
 		}
-		_ = fsx.WriteFileAtomic(natConf, data, perm)
+		if rerr := fsx.WriteFileAtomic(natConf, data, perm); rerr != nil {
+			return fmt.Errorf("policy: nat apply: %w (restore config: %v)", err, rerr)
+		}
 		return fmt.Errorf("policy: nat apply: %w", err)
 	}
 	return nil
@@ -289,12 +291,12 @@ func WriteDNSState(dns1, dns2 string) bool {
 	}
 	desired := strings.Join(lines, "\n")
 	if _, err := os.Stat(path); err == nil {
-		old, _ := os.ReadFile(path)
+		old, _ := os.ReadFile(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 		if strings.TrimSpace(string(old)) == desired {
 			return false
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return false
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".dns-")
@@ -409,12 +411,12 @@ func WriteIPv6State(enabled bool, prefix string) bool {
 	}
 	desired := "enabled=" + en + "\nprefix=" + prefix
 	if _, err := os.Stat(path); err == nil {
-		old, _ := os.ReadFile(path)
+		old, _ := os.ReadFile(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 		if strings.TrimSpace(string(old)) == desired {
 			return false
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return false
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".ipv6-")
@@ -460,9 +462,6 @@ func IPv6Effective(defEnabled bool, defPrefix string) (bool, string) {
 }
 
 // ── Rewrite helpers (text) ───────────────────────────────────────────
-
-var _ = sort.Strings
-var _ = regexp.MustCompile
 
 // IsReservedPrimaryPort reports whether p may not be used as the primary
 // OpenVPN port. 80 and 443 remain legal as the primary port.

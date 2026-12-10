@@ -5,7 +5,6 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"time"
 )
 
 const (
@@ -26,7 +25,7 @@ type Runner interface {
 type execRunner struct{}
 
 func (execRunner) Run(name string, args ...string) error {
-	cmd := exec.Command(name, args...)
+	cmd := exec.Command(name, args...) // #nosec G204 -- fixed binary with validated arguments
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -34,7 +33,7 @@ func (execRunner) Run(name string, args ...string) error {
 }
 
 func (execRunner) Output(name string, args ...string) ([]byte, error) {
-	return exec.Command(name, args...).Output()
+	return exec.Command(name, args...).Output() // #nosec G204 -- fixed binary with validated arguments
 }
 
 var fakeRunner *recordingRunner
@@ -95,7 +94,5 @@ func hold(r Runner) {
 		b.WriteString(c)
 		b.WriteByte('\n')
 	}
-	_ = os.WriteFile(path, []byte(b.String()), 0o644)
+	_ = os.WriteFile(path, []byte(b.String()), 0o644) // #nosec G306,G703 -- config/script file, no secrets; path is built from fixed fsx paths and validated config
 }
-
-var _ = time.Now

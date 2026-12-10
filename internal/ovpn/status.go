@@ -124,7 +124,7 @@ var statusRetryPause = 50 * time.Millisecond
 func ParseSessions(path string) []Session {
 	var last []Session
 	for attempt := 0; attempt < 2; attempt++ {
-		f, err := os.Open(path)
+		f, err := os.Open(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 		if err != nil {
 			return nil
 		}
@@ -229,7 +229,7 @@ type StatusSnapshot struct {
 
 // ReadStatusSnapshot reads the status file and validates the END marker.
 func ReadStatusSnapshot(path string) (StatusSnapshot, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return StatusSnapshot{}, err
 	}

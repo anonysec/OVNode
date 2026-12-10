@@ -57,7 +57,7 @@ func validDNSName(value string) bool {
 
 func InitPKI() error {
 	for _, d := range append(pki.RequiredDirs(), pki.OVNodeDir()) {
-		if err := os.MkdirAll(d, 0o755); err != nil {
+		if err := os.MkdirAll(d, 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 			return err
 		}
 	}

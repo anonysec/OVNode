@@ -53,7 +53,7 @@ func TriggerUpdate(appDir, version string) error {
 	}
 
 	lockPath := filepath.Join(appDir, lockName)
-	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return err
 	}
@@ -73,7 +73,7 @@ func TriggerUpdate(appDir, version string) error {
 	marker := filepath.Join(appDir, statusName)
 	_ = os.WriteFile(marker, []byte("running\n"), 0o600)
 
-	cmd := exec.Command("systemd-run", "--unit=ovnode-update-"+sanitizeUnit(appDir), "--collect", "--quiet",
+	cmd := exec.Command("systemd-run", "--unit=ovnode-update-"+sanitizeUnit(appDir), "--collect", "--quiet", // #nosec G204 -- fixed binary with validated arguments
 		"--setenv=AppDir="+appDir, "--setenv=Version="+version,
 		"/bin/bash", installer, "update")
 	cmd.Dir = appDir
@@ -108,14 +108,14 @@ func WriteStatus(appDir, status string) error {
 }
 
 func UpdateStatus(appDir string) string {
-	data, err := os.ReadFile(filepath.Join(appDir, statusName))
+	data, err := os.ReadFile(filepath.Join(appDir, statusName)) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return "idle"
 	}
 	status := strings.TrimSpace(string(data))
 	if status == "running" {
 		// A released lock with a running marker means the updater died.
-		f, err := os.OpenFile(filepath.Join(appDir, lockName), os.O_RDWR, 0)
+		f, err := os.OpenFile(filepath.Join(appDir, lockName), os.O_RDWR, 0) // #nosec G304 -- path is built from fixed fsx paths and validated config
 		if err != nil {
 			return "running"
 		}

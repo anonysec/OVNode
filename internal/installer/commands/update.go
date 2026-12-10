@@ -28,14 +28,14 @@ func stageStaticAssets(oldDir, stage string) error {
 		name string
 		mode os.FileMode
 	}{{".env", 0o600}, {"VERSION", 0o644}, {installMarker, 0o644}} {
-		data, err := os.ReadFile(filepath.Join(oldDir, item.name))
+		data, err := os.ReadFile(filepath.Join(oldDir, item.name)) // #nosec G304 -- path is built from fixed fsx paths and validated config
 		if err != nil {
 			if os.IsNotExist(err) {
 				continue
 			}
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(stage, item.name), data, item.mode); err != nil {
+		if err := os.WriteFile(filepath.Join(stage, item.name), data, item.mode); err != nil { // #nosec G703 -- path is built from fixed fsx paths and validated config
 			return err
 		}
 	}
@@ -50,7 +50,7 @@ func stageStaticAssets(oldDir, stage string) error {
 func writeStagedAssets(stage string) error {
 	bin := filepath.Join(stage, "ovnode")
 	if info, err := os.Stat(bin); err == nil && !info.IsDir() && info.Mode().Perm()&0o111 != 0 {
-		out, err := exec.Command(bin, "assets", "write", "--dest", stage).CombinedOutput()
+		out, err := exec.Command(bin, "assets", "write", "--dest", stage).CombinedOutput() // #nosec G204 -- fixed binary with validated arguments
 		if err != nil {
 			return fmt.Errorf("staged release cannot write its assets: %w (%s)", err, strings.TrimSpace(string(out)))
 		}
@@ -90,7 +90,9 @@ func Update(c *Config, runner Runner) error {
 	// swap, so `ovnode rollback` has the exact release to return to.
 	verPath := filepath.Join(c.AppDir, "VERSION")
 	if _, err := os.Stat(verPath); os.IsNotExist(err) {
-		_ = os.WriteFile(verPath, []byte(version.Version+"\n"), 0o644)
+		if err := os.WriteFile(verPath, []byte(version.Version+"\n"), 0o644); err != nil { // #nosec G306 -- config/script file, no secrets
+			logging.Event(fsx.LogFile(), "update: write current VERSION: %v", err)
+		}
 	}
 	if _, err := installer.SnapshotCode(c.AppDir, c.backupRoot(), "node"); err != nil {
 		return fmt.Errorf("could not snapshot the current release for rollback: %w", err)
@@ -98,11 +100,10 @@ func Update(c *Config, runner Runner) error {
 	from := version.Version
 	identity := installer.IdentitySHA(c.NodeName, c.APIKey)
 	u := &updateCtx{from: from, safety: safety, identity: identity}
-	_ = u
 	// [2/6] Stage — fetch and stage the candidate.
 	stage := c.AppDir + ".staging"
 	_ = os.RemoveAll(stage)
-	if err := os.MkdirAll(stage, 0o755); err != nil {
+	if err := os.MkdirAll(stage, 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return err
 	}
 	if err := c.fetchRelease(filepath.Join(stage, "ovnode")); err != nil {
@@ -111,22 +112,24 @@ func Update(c *Config, runner Runner) error {
 	if err := stageStaticAssets(c.AppDir, stage); err != nil {
 		return err
 	}
-	_ = os.WriteFile(filepath.Join(stage, "VERSION"), []byte(c.Version+"\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(stage, "VERSION"), []byte(c.Version+"\n"), 0o644); err != nil { // #nosec G306 -- config/script file, no secrets
+		return fmt.Errorf("write staged version: %w", err)
+	}
 	// [3/6] Maintenance
 	marker := u.marker(c)
-	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return err
 	}
 	if err := os.WriteFile(marker, []byte{}, 0o600); err != nil {
 		return err
 	}
-	_ = installer.WriteUpdateState(u.statePath(c), "activating", from, c.Version, safety, identity)
+	u.writeState(c, "activating", c.Version)
 	// [4/6] Activate — atomic rename, previous is kept for failover.
 	previous := c.AppDir + ".previous"
 	_ = os.RemoveAll(previous)
 	if err := os.Rename(c.AppDir, previous); err != nil {
 		// Previous tree vanished mid-flight: maintenance stays, journal says so.
-		_ = installer.WriteUpdateState(u.statePath(c), "recovery_required", from, c.Version, safety, identity)
+		u.writeState(c, "recovery_required", c.Version)
 		return fmt.Errorf("could not activate the staged release; the previous release remains active and state was not changed: %d", ExitError)
 	}
 	if err := os.Rename(stage, c.AppDir); err != nil {
@@ -136,7 +139,7 @@ func Update(c *Config, runner Runner) error {
 			state = "recovery_required"
 		}
 		_ = os.Remove(marker)
-		_ = installer.WriteUpdateState(u.statePath(c), state, from, c.Version, safety, identity)
+		u.writeState(c, state, c.Version)
 		if _, err := os.Stat(c.AppDir); err != nil {
 			_ = os.Rename(previous, c.AppDir)
 		}
@@ -149,7 +152,9 @@ func Update(c *Config, runner Runner) error {
 	if err := c.writeNatUnit(runner); err != nil {
 		return failover(c, u, runner)
 	}
-	_ = c.installAgentBinary()
+	if err := c.installAgentBinary(); err != nil {
+		logging.Event(fsx.LogFile(), "update: install CLI: %v", err)
+	}
 	if err := systemctlBounded(runner, "restart", c.Service); err != nil {
 		return failover(c, u, runner)
 	}
@@ -164,16 +169,22 @@ func Update(c *Config, runner Runner) error {
 	}
 	// [6/6] Commit
 	_ = os.Remove(marker)
-	_ = c.setupNAT(runner)
-	_ = c.setupLogrotate()
+	if err := c.setupNAT(runner); err != nil {
+		logging.Event(fsx.LogFile(), "update: apply NAT: %v", err)
+	}
+	if err := c.setupLogrotate(); err != nil {
+		logging.Event(fsx.LogFile(), "update: apply logrotate: %v", err)
+	}
 	if !healthCheck(healthURL, 60) {
-		_ = os.WriteFile(marker, []byte{}, 0o600)
-		_ = installer.WriteUpdateState(u.statePath(c), "recovery_required", from, c.Version, safety, identity)
+		if err := os.WriteFile(marker, []byte{}, 0o600); err != nil {
+			logging.Event(fsx.LogFile(), "update: rewrite maintenance marker: %v", err)
+		}
+		u.writeState(c, "recovery_required", c.Version)
 		return fmt.Errorf("candidate passed verification but failed its final check; writes are blocked; run: ovnode recover-update")
 	}
-	_ = installer.WriteUpdateState(u.statePath(c), "committed", from, c.Version, safety, identity)
+	u.writeState(c, "committed", c.Version)
 	logging.Event(fsx.LogFile(), "update: %s -> %s committed", from, c.Version)
-	_ = updater.WriteStatus(c.AppDir, "completed")
+	u.writeStatus(c.AppDir, "completed")
 	_ = os.RemoveAll(previous)
 	c.installCLI()
 	return nil
@@ -187,15 +198,15 @@ func failover(c *Config, u *updateCtx, runner Runner) error {
 	_ = os.RemoveAll(stage)
 	_ = os.Rename(c.AppDir, stage)
 	if err := os.Rename(previous, c.AppDir); err != nil {
-		_ = installer.WriteUpdateState(u.statePath(c), "recovery_required", u.from, c.Version, u.safety, u.identity)
+		u.writeState(c, "recovery_required", c.Version)
 		return fmt.Errorf("automatic failover could not restore the previous release; snapshot: %s", u.safety)
 	}
 	if err := installer.Restore(u.safety, c.AppDir, c.DataBase, c.OpenVPNRoot); err != nil {
-		_ = installer.WriteUpdateState(u.statePath(c), "recovery_required", u.from, c.Version, u.safety, u.identity)
+		u.writeState(c, "recovery_required", c.Version)
 		return fmt.Errorf("previous code was restored but state could not be restored")
 	}
 	if err := systemctlBounded(runner, "restart", c.Service); err != nil {
-		_ = installer.WriteUpdateState(u.statePath(c), "recovery_required", u.from, c.Version, u.safety, u.identity)
+		u.writeState(c, "recovery_required", c.Version)
 		return fmt.Errorf("previous release restored but will not start")
 	}
 	scheme := "http"
@@ -205,13 +216,13 @@ func failover(c *Config, u *updateCtx, runner Runner) error {
 	healthURL := scheme + "://127.0.0.1:" + c.Port + "/sync/health"
 	if healthCheck(healthURL, 60) {
 		_ = os.Remove(u.marker(c))
-		_ = installer.WriteUpdateState(u.statePath(c), "failed_over", u.from, c.Version, u.safety, u.identity)
+		u.writeState(c, "failed_over", c.Version)
 		logging.Event(fsx.LogFile(), "update: %s -> %s failed over to %s", u.from, c.Version, u.from)
-		_ = updater.WriteStatus(c.AppDir, "failed_over")
+		u.writeStatus(c.AppDir, "failed_over")
 		return fmt.Errorf("update failed over safely to v%s; state was restored from %s; check logs before retrying", u.from, u.safety)
 	}
-	_ = installer.WriteUpdateState(u.statePath(c), "recovery_required", u.from, c.Version, u.safety, u.identity)
-	_ = updater.WriteStatus(c.AppDir, "recovery_required")
+	u.writeState(c, "recovery_required", c.Version)
+	u.writeStatus(c.AppDir, "recovery_required")
 	return fmt.Errorf("failover did not restore health either; state backup at %s", u.safety)
 }
 
@@ -221,6 +232,20 @@ func (u *updateCtx) marker(c *Config) string {
 
 func (u *updateCtx) statePath(c *Config) string {
 	return filepath.Join(c.DataBase, "update-state.json")
+}
+
+// writeState records the update journal; recovery commands read this file, so
+// a failed write must appear in the update log even though the update continues.
+func (u *updateCtx) writeState(c *Config, state, version string) {
+	if err := installer.WriteUpdateState(u.statePath(c), state, u.from, version, u.safety, u.identity); err != nil {
+		logging.Event(fsx.LogFile(), "update: state %s write failed: %v", state, err)
+	}
+}
+
+func (u *updateCtx) writeStatus(appDir, status string) {
+	if err := updater.WriteStatus(appDir, status); err != nil {
+		logging.Event(fsx.LogFile(), "update: status %s write failed: %v", status, err)
+	}
 }
 
 func (c *Config) recoverEnvFromDotEnv() {
@@ -253,5 +278,4 @@ func (c *Config) recoverEnvFromDotEnv() {
 	if !c.IPv6 && c.EnvGet("EnableIpv6") == "1" {
 		c.IPv6 = true
 	}
-	_ = strings.TrimSpace
 }

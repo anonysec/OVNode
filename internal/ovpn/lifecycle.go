@@ -23,7 +23,7 @@ func withUserLifecycle(cn string, fn func() error) error {
 		return err
 	}
 	path := dir
-	generation, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	generation, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if os.IsNotExist(err) {
 		path = pki.IssuedCertPath(cn)
 		generation, err = fsx.OpenFileNoFollow(path, os.O_RDONLY, 0)

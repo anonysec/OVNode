@@ -13,6 +13,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
+	"log"
 	"math/big"
 	"net"
 	"os"
@@ -95,7 +96,13 @@ func issueClientCert(cn string, existingKey []byte) (string, string, error) {
 		} else {
 			var parsed any
 			parsed, err = x509.ParsePKCS8PrivateKey(block.Bytes)
-			key, _ = parsed.(*ecdsa.PrivateKey)
+			if err == nil {
+				var ok bool
+				key, ok = parsed.(*ecdsa.PrivateKey)
+				if !ok {
+					return "", "", fmt.Errorf("existing client key is not ECDSA")
+				}
+			}
 		}
 		if err != nil {
 			return "", "", err
@@ -148,7 +155,7 @@ func appendIndex(cn string, serial *big.Int, notBefore, notAfter time.Time, revo
 	expiry := notAfter.UTC().Format("060102150405Z")
 	line := status + "\t" + expiry + "\t\t" + fmt.Sprintf("%X", serial) + "\tunknown\t/CN=" + cn + "\n"
 	path := filepath.Join(PKIDir(), "index.txt")
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return err
 	}
@@ -239,7 +246,7 @@ func GenerateCRL() error {
 	}
 	crlNum := big.NewInt(4096)
 	numberPath := filepath.Join(PKIDir(), "crlnumber")
-	if data, err := os.ReadFile(numberPath); err == nil {
+	if data, err := os.ReadFile(numberPath); err == nil { // #nosec G304 -- path is built from fixed fsx paths and validated config
 		crlNum, err = hexNumber(strings.TrimSpace(string(data)))
 		if err != nil {
 			return fmt.Errorf("invalid CRL number: %w", err)
@@ -409,8 +416,12 @@ func RenewServerCertificateNative() error {
 	// archive old
 	oldCert, _ := os.ReadFile(ServerCert())
 	if oldCert != nil {
-		os.MkdirAll(filepath.Join(PKIDir(), "renewed"), 0o755)
-		_ = fsx.WriteFileAtomic(filepath.Join(PKIDir(), "renewed", "server.crt.bak"), oldCert, 0o644)
+		if err := os.MkdirAll(filepath.Join(PKIDir(), "renewed"), 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
+			log.Printf("pki: create renewal archive dir: %v", err)
+		}
+		if err := fsx.WriteFileAtomic(filepath.Join(PKIDir(), "renewed", "server.crt.bak"), oldCert, 0o644); err != nil {
+			log.Printf("pki: archive old server certificate: %v", err)
+		}
 	}
 	key, err := ecdsa.GenerateKey(caCert.PublicKey.(*ecdsa.PublicKey).Curve, rand.Reader)
 	if err != nil {
@@ -452,8 +463,12 @@ func RenewServerCertificateNative() error {
 	if _, err := tls.X509KeyPair(certPEM, keyPEM); err != nil {
 		return err
 	}
-	os.MkdirAll(filepath.Dir(ServerCert()), 0o700)
-	os.MkdirAll(filepath.Dir(ServerKey()), 0o700)
+	if err := os.MkdirAll(filepath.Dir(ServerCert()), 0o700); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(ServerKey()), 0o700); err != nil {
+		return err
+	}
 	// Write the key first, then the cert.
 	if err := fsx.WriteFileAtomic(ServerKey(), keyPEM, 0o600); err != nil {
 		return err

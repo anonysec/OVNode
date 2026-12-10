@@ -142,7 +142,7 @@ func Load() (Server, error) { return LoadFrom(Path()) }
 // LoadFrom reads settings from path. A missing file returns Defaults; a
 // corrupt file is an error, never a silent reset.
 func LoadFrom(path string) (Server, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if os.IsNotExist(err) {
 		return Defaults(), nil
 	}

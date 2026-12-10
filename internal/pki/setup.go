@@ -52,7 +52,7 @@ func SetupEasyRSA() error {
 
 	// Make easyrsa executable
 	binPath := filepath.Join(easyrsaDir, "easyrsa")
-	if err := os.Chmod(binPath, 0o755); err != nil {
+	if err := os.Chmod(binPath, 0o755); err != nil { // #nosec G302 -- public/runtime-readable file
 		return fmt.Errorf("failed to make easyrsa executable: %w", err)
 	}
 
@@ -81,7 +81,7 @@ func writeEasyRSAVars(varsPath string) error {
 		"# EASYRSA_REQ_CN is intentionally unset: easy-rsa only allows it\n" +
 		"# for build-ca. Each server/client cert sets its CN positionally.\n"
 
-	if err := os.WriteFile(varsPath, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(varsPath, []byte(content), 0o644); err != nil { // #nosec G306 -- config/script file, no secrets
 		return fmt.Errorf("failed to write vars file: %w", err)
 	}
 	return nil
@@ -105,9 +105,9 @@ func copyDir(src, dst string) error {
 }
 
 func copyFile(src, dst string) error {
-	data, err := os.ReadFile(src)
+	data, err := os.ReadFile(src) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(dst, data, 0o644)
+	return os.WriteFile(dst, data, 0o644) // #nosec G306,G703 -- config/script file, no secrets; path is built from fixed fsx paths and validated config
 }

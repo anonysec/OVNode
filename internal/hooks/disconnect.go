@@ -67,7 +67,7 @@ func disconnectDecision(cfg config.Hook, arg string) int {
 	sessionFile := filepath.Join(cfg.SessionsDir, key)
 
 	if err := store.Lock(filepath.Join(cfg.SessionsDir, ".lock."+safeCN), 0o660, func() error {
-		info, err := os.Stat(sessionFile)
+		info, err := os.Stat(sessionFile) // #nosec G703 -- path is built from fixed fsx paths and validated config
 		markerExists := err == nil && !info.IsDir()
 		if !markerExists {
 			// Legacy layouts: CN.ip.port.pool (pre pool-IP keying).
@@ -95,7 +95,7 @@ func disconnectDecision(cfg config.Hook, arg string) int {
 		if rx+tx > 0 {
 			logging.Syslog("CN=%s session ended rx=%d tx=%d", safeCN, rx, tx)
 		}
-		if err := os.Remove(sessionFile); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(sessionFile); err != nil && !os.IsNotExist(err) { // #nosec G703 -- path is built from fixed fsx paths and validated config
 			logging.Syslog("CN=%s marker removal failed: %v", safeCN, err)
 			// receipt already recorded; retry is safe
 		} else {

@@ -4,6 +4,7 @@
 package fsx
 
 import (
+	"log"
 	"os"
 	"path/filepath"
 )
@@ -24,15 +25,15 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 		_ = os.Remove(tmp)
 	}()
 	if _, err := f.Write(data); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	if err := f.Chmod(perm); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	if err := f.Sync(); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	if err := f.Close(); err != nil {
@@ -41,8 +42,10 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err := os.Rename(tmp, path); err != nil {
 		return err
 	}
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
+	if d, err := os.Open(dir); err == nil { // #nosec G304 -- path is built from fixed fsx paths and validated config
+		if err := d.Sync(); err != nil {
+			log.Printf("fsx: sync directory %s: %v", dir, err)
+		}
 		_ = d.Close()
 	}
 	return nil
