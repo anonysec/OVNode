@@ -287,15 +287,7 @@ func mgmtHost() string {
 	if v := fsx.EnvOr("ManagementHost", ""); v != "" {
 		return v
 	}
-	if v := fsx.EnvOr("ManagementHost", ""); v != "" {
-		return v
-	}
 	return "127.0.0.1"
-}
-
-// dialManagement opens a connection to one protocol's management socket.
-func dialManagement(port int) (net.Conn, error) {
-	return dialManagementTimeout(port, mgmtDialTimeout)
 }
 
 // dialManagementTimeout is the deadline-parameterized dial, shared by the

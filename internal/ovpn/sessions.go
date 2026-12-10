@@ -433,13 +433,12 @@ func probeManagement() bool {
 	ok := false
 	if err := withMgmtLock(fsx.MgmtPassFile(), func() error {
 		for _, port := range managementTargets() {
-			conn, err := dialManagement(port)
-			if err != nil {
-				continue
+			// A bare connect/close makes OpenVPN log a peer reset. Reuse the
+			// normal command path so the probe authenticates and sends quit.
+			if _, err := sendCommandsToLocked(port, []string{"version"}); err == nil {
+				ok = true
+				return nil
 			}
-			_ = conn.Close()
-			ok = true
-			return nil
 		}
 		return nil
 	}); err != nil {

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.28 - 2026-12-10
+
+- Fixed: the management liveness probe now authenticates and sends `quit`
+  instead of dropping the socket, removing the last recurring OpenVPN
+  "Connection reset by peer" management log line.
+- Cleanup: removed the duplicate ManagementHost lookup and the now-unused
+  direct management dial helper.
+
 ## 2.0.27 - 2026-12-10
 
 - Fixed: backup and restore checksum reads now fail instead of hashing a short
