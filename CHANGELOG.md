@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.28 - 2026-12-10
+## 2.0.28 - 2026-12-11
 
 - Fixed: the management liveness probe now authenticates and sends `quit`
   instead of dropping the socket, removing the last recurring OpenVPN
