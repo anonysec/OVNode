@@ -7,6 +7,8 @@
   "Connection reset by peer" management log line.
 - Cleanup: removed the duplicate ManagementHost lookup and the now-unused
   direct management dial helper.
+- Build: release binaries are built with Go 1.27.5 (standard-library security
+  fixes); client `.ovpn` output is unchanged.
 
 ## 2.0.27 - 2026-12-10
 

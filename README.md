@@ -3,6 +3,10 @@
 The VPN server half of an [OVManager](https://github.com/anonysec/OVManager)
 deployment: the OpenVPN node agent the panel drives over a private `/sync` API.
 
+**Latest: 2.0.28** — management sockets close with `quit`, the liveness probe
+authenticates cleanly, and backup/restore, installer and PKI failures are
+reported instead of ignored. Client `.ovpn` output is unchanged.
+
 <div align="center">
   <img src=".github/assets/banner.svg" alt="OVNode — the VPN server agent for OVManager" width="820">
   <br><br>
@@ -27,6 +31,7 @@ upgradable; the schema and state formats were reset.
 
 - Linux with systemd, root
 - OpenVPN 2.6+ and easy-rsa 3
+- Go 1.27.5+ when building from source
 - 512 MB RAM, 200 MB disk (plus logs)
 - Inbound: the API port from the panel, the VPN port(s) from users
 
