@@ -9,8 +9,10 @@ import (
 	"strings"
 
 	"ovnode/internal/fsx"
+	"ovnode/internal/logging"
 	"ovnode/internal/ovpn"
 	"ovnode/internal/policy"
+	"ovnode/internal/settings"
 )
 
 // Config holds NAT parameters, loaded from /etc/default/ovnode-nat or env.
@@ -177,6 +179,14 @@ func Apply() error {
 	if err := flushOwnRules("POSTROUTING", "ovnode-nat"); err != nil {
 		return err
 	}
+	v6Prefix, v6On := ipv6Prefix()
+	if v6On {
+		if err := flushOwnRules6("POSTROUTING", "ovnode-nat"); err != nil {
+			return err
+		}
+	} else {
+		_ = flushOwnRules6("POSTROUTING", "ovnode-nat")
+	}
 	// Owner-marked so Cleanup never deletes a pre-existing identical
 	// non-owned rule.
 	if err := rule("add", "nat", "POSTROUTING", "-s", cfg.Subnet, "-o", iface, "-m", "comment", "--comment", "ovnode-nat", "-j", "MASQUERADE"); err != nil {
@@ -193,6 +203,74 @@ func Apply() error {
 		}
 	}
 
+	if v6On {
+		_ = execCmd("sysctl", "-w", "net.ipv6.conf.all.forwarding=1").Run()
+		if err := rule6("add", "POSTROUTING", v6Prefix, iface); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// ipv6Prefix returns the tunnel IPv6 prefix when the OpenVPN settings have
+// IPv6 enabled. The settings file is the single source of truth, so a panel
+// toggle takes effect on the next Apply (config post or ovnode-nat.service
+// at boot) without reinstalling.
+func ipv6Prefix() (string, bool) {
+	st, err := settings.Load()
+	if err != nil {
+		logging.Warn("nat: read settings for ipv6: %v", err)
+		return "", false
+	}
+	if !st.IPv6Enabled {
+		return "", false
+	}
+	p := strings.TrimSpace(st.IPv6Prefix)
+	if _, _, err := net.ParseCIDR(p); err != nil {
+		logging.Warn("nat: invalid ipv6 prefix %q: %v", p, err)
+		return "", false
+	}
+	return p, true
+}
+
+func rule6(op, chain, prefix, iface string) error {
+	args := []string{"-s", prefix, "-o", iface, "-m", "comment", "--comment", "ovnode-nat", "-j", "MASQUERADE"}
+	if op == "add" {
+		check := execCmd("ip6tables", append([]string{"-t", "nat", "-C", chain}, args...)...)
+		if check.Run() == nil {
+			return nil
+		}
+		add := execCmd("ip6tables", append([]string{"-t", "nat", "-A", chain}, args...)...)
+		if err := add.Run(); err != nil {
+			return fmt.Errorf("ip6tables add %s/%s: %w", "nat", chain, err)
+		}
+		return nil
+	}
+	return execCmd("ip6tables", append([]string{"-t", "nat", "-D", chain}, args...)...).Run()
+}
+
+func flushOwnRules6(chain, comment string) error {
+	out, err := execCmd("ip6tables", "-t", "nat", "-S", chain).Output()
+	if err != nil {
+		return fmt.Errorf("ovnode-nat: list ip6 rules: %w", err)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if !strings.Contains(line, comment) {
+			continue
+		}
+		if !strings.HasPrefix(line, "-A "+chain) {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		fields[0] = "-D"
+		if err := execCmd("ip6tables", append([]string{"-t", "nat"}, fields...)...).Run(); err != nil {
+			return fmt.Errorf("ovnode-nat: delete ip6 rule: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -241,5 +319,6 @@ func Cleanup() {
 			}
 		}
 	}
+	_ = flushOwnRules6("POSTROUTING", "ovnode-nat")
 
 }

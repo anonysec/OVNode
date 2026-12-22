@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ovnode/internal/logging"
+	"ovnode/internal/nat"
 	"ovnode/internal/ovpn"
 	"ovnode/internal/pki"
 	"ovnode/internal/updater"
@@ -123,6 +124,9 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 	}
 	logging.Info("configuration applied (restart_required=%t, hot_reload=%t)",
 		res.RestartRequired, res.HotReload)
+	if err := nat.Apply(); err != nil {
+		logging.Error("nat apply after config change: %v", err)
+	}
 	writeOK(w, "Configuration updated successfully", map[string]any{
 		"restart_required": res.RestartRequired,
 		"hot_reload":       res.HotReload,

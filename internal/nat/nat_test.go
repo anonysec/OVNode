@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"ovnode/internal/settings"
 )
 
 func writeConf(t *testing.T, content string) string {
@@ -99,6 +101,7 @@ func installFakeIface(t *testing.T) string {
 }
 
 func TestApplyAndCleanupUseOwnedRulesOnly(t *testing.T) {
+	t.Setenv("DataDir", t.TempDir()) // hermetic settings (IPv6 disabled)
 	writeConf(t, "VpnNatEnabled=1\nVpnPrimaryPort=1194\nVpnExtraPorts=2053\n")
 	record := installFakeIface(t)
 	if err := Apply(); err != nil {
@@ -139,4 +142,32 @@ func readFile(t *testing.T, path string) string {
 		return ""
 	}
 	return string(b)
+}
+
+func TestApplyAddsIpv6MasqueradeWhenEnabled(t *testing.T) {
+	writeConf(t, "VpnNatEnabled=1\nVpnPrimaryPort=1194\n")
+	record := installFakeIface(t)
+	dir := filepath.Dir(record)
+	for _, name := range []string{"ip6tables", "sysctl"} {
+		script := "#!/bin/sh\nprintf '%s %s\\n' \"$0\" \"$*\" >> \"" + record + "\"\ncase \"$*\" in *\"-C \"*) exit 1;; esac\nexit 0\n"
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("DataDir", t.TempDir())
+	sv := settings.Defaults()
+	sv.IPv6Enabled = true
+	if err := settings.Save(sv); err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	log := readFile(t, record)
+	if !strings.Contains(log, "all.forwarding=1") {
+		t.Fatalf("ipv6 forwarding not enabled:\n%s", log)
+	}
+	if !strings.Contains(log, "ip6tables") || !strings.Contains(log, sv.IPv6Prefix) {
+		t.Fatalf("ipv6 masquerade not added:\n%s", log)
+	}
 }
