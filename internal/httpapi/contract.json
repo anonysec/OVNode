@@ -21,12 +21,21 @@
       "dns2",
       "enable_ipv6",
       "ipv6_prefix",
-      "extra_ports"
+      "extra_ports",
+      "preview"
     ],
-    "response": [],
+    "response": [
+      "changed",
+      "restart_required",
+      "hot_reload",
+      "live_sessions"
+    ],
     "request_at": "internal/node/client.go:UpdateConfig",
-    "response_at": [],
-    "note": "the panel reads the envelope only (success, msg); the node's data is forwarded to the SPA unread (management.go:1061)"
+    "response_at": [
+      "internal/node/management.go:UpdateNodeHandler:data",
+      "web/src/components/NodeDrawer.tsx"
+    ],
+    "note": "preview (OVNode 2.0.29+) classifies the change without applying it; the panel warns with the live session count before a restart-causing save"
   },
   {
     "method": "GET",
