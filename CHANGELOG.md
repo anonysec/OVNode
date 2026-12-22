@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.0.29 - 2026-12-22
+
+- Feature: config preview. `POST /sync/config` with `"preview": true`
+  validates the request and reports `changed`, `restart_required`,
+  `hot_reload` and the live session count without applying anything —
+  no file written, nothing regenerated, OpenVPN never restarted. The
+  panel (2.1.2+) uses it to warn before a restart-causing save. The
+  apply response now also carries `changed` and the pre-apply
+  `live_sessions` count. Additive only; the wire contract stays v3 and
+  older panels are unaffected.
+- Feature: NAT66 masquerade for the tunnel IPv6 pool (ip6tables),
+  applied on config change and at boot whenever the IPv6 pool is
+  enabled, and removed when it is disabled. IPv4 NAT is unchanged and
+  the pool stays off unless you enable it.
+- Fixed: the installer systemd unit no longer sets `RestrictSUIDSGID`,
+  which blocked the setgid chmod when the panel creates a user directory
+  (user creation failed with a 404).
+- Fixed: regenerating `server.conf` drops stale conditional directives
+  from the previous configuration (for example IPv6 lines left behind
+  after disabling the pool) instead of merging them forever.
+- Tests: the NAT and settings seams are stubbed in their test suites, so
+  a test run on a live host can no longer touch the real firewall rules
+  or settings file.
+- Note: updating or rolling back restarts the node agent, which restarts
+  the OpenVPN child and briefly reconnects online users. Use a
+  maintenance window.
+
 ## 2.0.28 - 2026-12-11
 
 - Fixed: the management liveness probe now authenticates and sends `quit`
