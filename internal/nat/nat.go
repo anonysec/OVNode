@@ -217,8 +217,12 @@ func Apply() error {
 // IPv6 enabled. The settings file is the single source of truth, so a panel
 // toggle takes effect on the next Apply (config post or ovnode-nat.service
 // at boot) without reinstalling.
+// settingsLoad is a seam for tests: the real loader resolves the live
+// instance path, which a test running on a live host must never touch.
+var settingsLoad = settings.Load
+
 func ipv6Prefix() (string, bool) {
-	st, err := settings.Load()
+	st, err := settingsLoad()
 	if err != nil {
 		logging.Warn("nat: read settings for ipv6: %v", err)
 		return "", false

@@ -96,12 +96,31 @@ func installFakeIface(t *testing.T) string {
 	if err := os.WriteFile(filepath.Join(dir, "iptables"), []byte(iptablesScript), 0o755); err != nil {
 		t.Fatalf("write iptables: %v", err)
 	}
+	for _, name := range []string{"ip6tables", "sysctl"} {
+		script := "#!/bin/sh\nprintf '%s %s\\n' \"$0\" \"$*\" >> \"" + record + "\"\ncase \"$*\" in *\"-C \"*) exit 1;; esac\nexit 0\n"
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	return record
 }
 
+// stubSettings replaces the settings loader for one test. Tests must never
+// read or write the live instance settings file on this host.
+func stubSettings(t *testing.T, ipv6 bool) {
+	t.Helper()
+	old := settingsLoad
+	settingsLoad = func() (settings.Server, error) {
+		sv := settings.Defaults()
+		sv.IPv6Enabled = ipv6
+		return sv, nil
+	}
+	t.Cleanup(func() { settingsLoad = old })
+}
+
 func TestApplyAndCleanupUseOwnedRulesOnly(t *testing.T) {
-	t.Setenv("DataDir", t.TempDir()) // hermetic settings (IPv6 disabled)
+	stubSettings(t, false)
 	writeConf(t, "VpnNatEnabled=1\nVpnPrimaryPort=1194\nVpnExtraPorts=2053\n")
 	record := installFakeIface(t)
 	if err := Apply(); err != nil {
@@ -147,19 +166,7 @@ func readFile(t *testing.T, path string) string {
 func TestApplyAddsIpv6MasqueradeWhenEnabled(t *testing.T) {
 	writeConf(t, "VpnNatEnabled=1\nVpnPrimaryPort=1194\n")
 	record := installFakeIface(t)
-	dir := filepath.Dir(record)
-	for _, name := range []string{"ip6tables", "sysctl"} {
-		script := "#!/bin/sh\nprintf '%s %s\\n' \"$0\" \"$*\" >> \"" + record + "\"\ncase \"$*\" in *\"-C \"*) exit 1;; esac\nexit 0\n"
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("DataDir", t.TempDir())
-	sv := settings.Defaults()
-	sv.IPv6Enabled = true
-	if err := settings.Save(sv); err != nil {
-		t.Fatal(err)
-	}
+	stubSettings(t, true)
 	if err := Apply(); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -167,7 +174,7 @@ func TestApplyAddsIpv6MasqueradeWhenEnabled(t *testing.T) {
 	if !strings.Contains(log, "all.forwarding=1") {
 		t.Fatalf("ipv6 forwarding not enabled:\n%s", log)
 	}
-	if !strings.Contains(log, "ip6tables") || !strings.Contains(log, sv.IPv6Prefix) {
+	if !strings.Contains(log, "ip6tables") || !strings.Contains(log, "fd42:42:42:42::/64") {
 		t.Fatalf("ipv6 masquerade not added:\n%s", log)
 	}
 }
