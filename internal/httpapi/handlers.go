@@ -102,6 +102,11 @@ func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, "Configuration retrieved successfully", ovpn.ReadConfig())
 }
 
+// natApply reapplies NAT after a config change so structural toggles (e.g.
+// tunnel IPv6) take effect without reinstalling. Var seam for tests: the
+// real implementation execs iptables/ip6tables on the host.
+var natApply = nat.Apply
+
 // handleConfigPost applies the endpoint settings the panel pushed.
 //
 // The data carries the applied change kind — restart_required (structural)
@@ -124,7 +129,7 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 	}
 	logging.Info("configuration applied (restart_required=%t, hot_reload=%t)",
 		res.RestartRequired, res.HotReload)
-	if err := nat.Apply(); err != nil {
+	if err := natApply(); err != nil {
 		logging.Error("nat apply after config change: %v", err)
 	}
 	writeOK(w, "Configuration updated successfully", map[string]any{
