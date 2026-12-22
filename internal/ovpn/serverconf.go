@@ -266,6 +266,13 @@ func mergeConf(fresh, old string) string {
 			owned[key] = true
 		}
 	}
+	// Conditional directives are settings-owned even when absent from the
+	// fresh config (feature toggled off, value zeroed): without this, the
+	// merge below would preserve stale lines forever (e.g. tun-ipv6 after
+	// disabling IPv6, tun-mtu after resetting it to auto).
+	for _, k := range []string{"tun-ipv6", "server-ipv6", "tun-mtu", "mssfix"} {
+		owned[k] = true
+	}
 	out := strings.Split(strings.TrimRight(fresh, "\n"), "\n")
 	for _, line := range strings.Split(old, "\n") {
 		key := directiveKey(line)
