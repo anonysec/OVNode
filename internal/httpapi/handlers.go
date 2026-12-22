@@ -122,6 +122,21 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 		writeOK(w, "No changes requested", nil)
 		return
 	}
+	if req.Preview != nil && *req.Preview {
+		res, err := ovpn.PreviewConfig(req)
+		if err != nil {
+			writeFail(w, err.Error())
+			return
+		}
+		writeOK(w, "Configuration preview", map[string]any{
+			"changed":          res.Changed,
+			"restart_required": res.RestartRequired,
+			"hot_reload":       res.HotReload,
+			"live_sessions":    len(ovpn.AllSessions()),
+		})
+		return
+	}
+	liveBefore := len(ovpn.AllSessions())
 	res, err := ovpn.ChangeConfig(req)
 	if err != nil {
 		writeFail(w, err.Error())
@@ -133,8 +148,10 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 		logging.Error("nat apply after config change: %v", err)
 	}
 	writeOK(w, "Configuration updated successfully", map[string]any{
+		"changed":          res.Changed,
 		"restart_required": res.RestartRequired,
 		"hot_reload":       res.HotReload,
+		"live_sessions":    liveBefore,
 	})
 }
 

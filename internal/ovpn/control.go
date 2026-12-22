@@ -33,6 +33,9 @@ type ChangeConfigRequest struct {
 	EnableIPv6    *bool          `json:"enable_ipv6"`
 	IPv6Prefix    *string        `json:"ipv6_prefix"`
 	ExtraPorts    any            `json:"extra_ports"`
+	// Preview classifies the change (restart vs hot reload) without
+	// applying it: nothing is written, regenerated or restarted.
+	Preview *bool `json:"preview"`
 }
 
 // SettingsPatch carries a partial settings update from the panel. Every field
@@ -67,8 +70,19 @@ type SettingsPatch struct {
 
 // ChangeConfigResult classifies how the change was applied.
 type ChangeConfigResult struct {
+	Changed         bool
 	RestartRequired bool
 	HotReload       bool
+}
+
+// restartNeeded reports whether moving from old to next changes a
+// structural setting OpenVPN only picks up on a full restart. Everything
+// else is picked up by a hot reload (SIGHUP).
+func restartNeeded(old, next settings.Server) bool {
+	return next.Protocol != old.Protocol ||
+		next.Port != old.Port ||
+		next.IPv6Enabled != old.IPv6Enabled ||
+		next.IPv6Prefix != old.IPv6Prefix
 }
 
 // cfgChange is the validated form of a ChangeConfigRequest. Optional fields
@@ -141,23 +155,57 @@ func ChangeConfig(req ChangeConfigRequest) (result ChangeConfigResult, err error
 	return applyConfigChange(c)
 }
 
-// applySettingsPatch merges a partial settings update, regenerates the
-// configuration and restarts or reloads the children.
-func applySettingsPatch(patch SettingsPatch) (ChangeConfigResult, error) {
+// PreviewConfig validates a change request and classifies it — restart
+// required or hot reload — without applying anything: no file is written,
+// no configuration regenerated and OpenVPN is never restarted or reloaded.
+// The panel previews before a save so it can warn the operator, with the
+// live session count, that clients are about to drop and reconnect.
+func PreviewConfig(req ChangeConfigRequest) (result ChangeConfigResult, err error) {
+	changeConfigMu.Lock()
+	defer changeConfigMu.Unlock()
+	defer func() {
+		if r := recover(); r != nil {
+			logging.Syslog("PreviewConfig panic: %v", r)
+			err = fmt.Errorf("PreviewConfig panic: %v", r)
+		}
+	}()
+	var old, next settings.Server
+	policyChanged := false
+	if req.Settings != nil {
+		old, next, _, _, policyChanged, err = mergeSettingsPatch(*req.Settings)
+	} else {
+		var c cfgChange
+		c, err = parseConfigRequest(req)
+		if err == nil {
+			old, next, err = mergeConfigChange(c)
+		}
+	}
+	if err != nil {
+		return ChangeConfigResult{}, err
+	}
+	res := ChangeConfigResult{Changed: !reflect.DeepEqual(next, old) || policyChanged}
+	res.RestartRequired = res.Changed && restartNeeded(old, next)
+	res.HotReload = res.Changed && !res.RestartRequired
+	return res, nil
+}
+
+// mergeSettingsPatch merges a partial settings update into the current
+// settings, validating as it goes, without writing anything.
+func mergeSettingsPatch(patch SettingsPatch) (settings.Server, settings.Server, settings.LimitPolicy, settings.LimitPolicy, bool, error) {
 	old, err := settings.Load()
 	if err != nil {
-		return ChangeConfigResult{}, fmt.Errorf("could not read node settings")
+		return settings.Server{}, settings.Server{}, "", "", false, fmt.Errorf("could not read node settings")
 	}
 	var oldPolicy, newPolicy settings.LimitPolicy
 	policyChanged := false
 	if patch.LimitPolicy != nil {
 		policy, err := settings.NormalizeLimitPolicy(*patch.LimitPolicy)
 		if err != nil {
-			return ChangeConfigResult{}, err
+			return settings.Server{}, settings.Server{}, "", "", false, err
 		}
 		oldPolicy, err = settings.LoadLimitPolicy()
 		if err != nil {
-			return ChangeConfigResult{}, err
+			return settings.Server{}, settings.Server{}, "", "", false, err
 		}
 		newPolicy = policy
 		policyChanged = true
@@ -166,13 +214,13 @@ func applySettingsPatch(patch SettingsPatch) (ChangeConfigResult, error) {
 	if patch.Protocol != nil {
 		proto, ok := settings.NormalizeProtocol(*patch.Protocol)
 		if !ok {
-			return ChangeConfigResult{}, fmt.Errorf("protocol must be tcp, udp or both")
+			return settings.Server{}, settings.Server{}, "", "", false, fmt.Errorf("protocol must be tcp, udp or both")
 		}
 		next.Protocol = proto
 	}
 	if patch.Port != nil {
 		if policy.IsReservedPrimaryPort(*patch.Port) {
-			return ChangeConfigResult{}, fmt.Errorf("port %d is reserved", *patch.Port)
+			return settings.Server{}, settings.Server{}, "", "", false, fmt.Errorf("port %d is reserved", *patch.Port)
 		}
 		next.Port = *patch.Port
 	}
@@ -242,6 +290,16 @@ func applySettingsPatch(patch SettingsPatch) (ChangeConfigResult, error) {
 	if patch.Verb != nil {
 		next.Verb = *patch.Verb
 	}
+	return old, next, oldPolicy, newPolicy, policyChanged, nil
+}
+
+// applySettingsPatch merges a partial settings update, regenerates the
+// configuration and restarts or reloads the children.
+func applySettingsPatch(patch SettingsPatch) (ChangeConfigResult, error) {
+	old, next, oldPolicy, newPolicy, policyChanged, err := mergeSettingsPatch(patch)
+	if err != nil {
+		return ChangeConfigResult{}, err
+	}
 	if reflect.DeepEqual(next, old) && !policyChanged {
 		return ChangeConfigResult{}, nil
 	}
@@ -278,31 +336,27 @@ func applySettingsPatch(patch SettingsPatch) (ChangeConfigResult, error) {
 	}
 	invalidateCachedOVPN()
 
-	restart := next.Protocol != old.Protocol ||
-		next.Port != old.Port ||
-		next.IPv6Enabled != old.IPv6Enabled ||
-		next.IPv6Prefix != old.IPv6Prefix
+	restart := restartNeeded(old, next)
 	if restart {
 		if OpenVPNIsRunning() && !RestartOpenVPN() {
 			rollback()
 			return ChangeConfigResult{RestartRequired: true}, fmt.Errorf("OpenVPN restart failed")
 		}
-		return ChangeConfigResult{RestartRequired: true}, nil
+		return ChangeConfigResult{Changed: true, RestartRequired: true}, nil
 	}
 	if OpenVPNIsRunning() && !ReloadOpenVPN() {
 		rollback()
 		return ChangeConfigResult{}, fmt.Errorf("OpenVPN reload failed")
 	}
-	return ChangeConfigResult{HotReload: true}, nil
+	return ChangeConfigResult{Changed: true, HotReload: true}, nil
 }
 
-// applyConfigChange writes the settings file, regenerates every protocol's
-// configuration and template, and restarts or reloads the children. A failed
-// restart rolls the file back and regenerates the previous configuration.
-func applyConfigChange(c cfgChange) (ChangeConfigResult, error) {
+// mergeConfigChange merges a validated core change into the current
+// settings without writing anything.
+func mergeConfigChange(c cfgChange) (settings.Server, settings.Server, error) {
 	old, err := settings.Load()
 	if err != nil {
-		return ChangeConfigResult{}, fmt.Errorf("could not read node settings")
+		return settings.Server{}, settings.Server{}, fmt.Errorf("could not read node settings")
 	}
 	next := old
 	next.Protocol = c.proto
@@ -318,6 +372,14 @@ func applyConfigChange(c cfgChange) (ChangeConfigResult, error) {
 	}
 	if c.extraProvided {
 		next.ExtraPorts = c.extraPorts
+	}
+	return old, next, nil
+}
+
+func applyConfigChange(c cfgChange) (ChangeConfigResult, error) {
+	old, next, err := mergeConfigChange(c)
+	if err != nil {
+		return ChangeConfigResult{}, err
 	}
 	if reflect.DeepEqual(next, old) {
 		return ChangeConfigResult{}, nil
@@ -344,23 +406,20 @@ func applyConfigChange(c cfgChange) (ChangeConfigResult, error) {
 	}
 	invalidateCachedOVPN()
 
-	restart := next.Protocol != old.Protocol ||
-		next.Port != old.Port ||
-		next.IPv6Enabled != old.IPv6Enabled ||
-		next.IPv6Prefix != old.IPv6Prefix
+	restart := restartNeeded(old, next)
 
 	if restart {
 		if OpenVPNIsRunning() && !RestartOpenVPN() {
 			rollback()
 			return ChangeConfigResult{RestartRequired: true}, fmt.Errorf("OpenVPN restart failed")
 		}
-		return ChangeConfigResult{RestartRequired: true}, nil
+		return ChangeConfigResult{Changed: true, RestartRequired: true}, nil
 	}
 	if OpenVPNIsRunning() && !ReloadOpenVPN() {
 		rollback()
 		return ChangeConfigResult{}, fmt.Errorf("OpenVPN reload failed")
 	}
-	return ChangeConfigResult{HotReload: true}, nil
+	return ChangeConfigResult{Changed: true, HotReload: true}, nil
 }
 
 // parseConfigRequest validates the request without touching the disk.
