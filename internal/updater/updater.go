@@ -13,8 +13,10 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"ovnode/internal/fsx"
+	"ovnode/internal/logging"
 )
 
 const lockName = ".update.lock"
@@ -97,17 +99,51 @@ func TriggerUpdate(appDir, version string) error {
 		cmd.Env = append(cmd.Env, "Version="+version)
 	}
 	if err := cmd.Run(); err != nil {
-		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
-		_ = lockFile.Close()
-		updateLockMu.Lock()
-		if updateLockFile == lockFile {
-			updateLockFile = nil
-		}
-		updateLockMu.Unlock()
-		return err
+		_ = WriteStatus(appDir, "failed")
+		releaseLock(lockFile)
+		return fmt.Errorf("could not start the update unit: %w", err)
 	}
-	// The unit only enqueued; keep the lock so a second update cannot start.
+	// The unit was only started. Keep the lock while it runs, so a second
+	// update cannot start.
+	go watchUnit(unit, appDir, lockFile)
 	return nil
+}
+
+func releaseLock(f *os.File) {
+	updateLockMu.Lock()
+	defer updateLockMu.Unlock()
+	if updateLockFile == f {
+		updateLockFile = nil
+	}
+	_ = f.Close() // drops the flock
+}
+
+// unitPoll is the pause between looks at the update unit; a var for tests.
+var unitPoll = 5 * time.Second
+
+// watchUnit releases the lock when the update unit is gone. A successful update
+// restarts the agent and with it this process, so this matters for the others:
+// a unit that ends before the installer records a result, for example because
+// the download failed, left "running" behind and blocked every later update.
+func watchUnit(unit, appDir string, lockFile *os.File) {
+	for {
+		time.Sleep(unitPoll)
+		// The exit code is non-zero for every state but active; the word is
+		// what counts. No word means systemd did not answer: ask again.
+		out, _ := exec.Command("systemctl", "is-active", unit+".service").Output() // #nosec G204 -- fixed binary, sanitized unit name
+		switch strings.TrimSpace(string(out)) {
+		case "inactive", "failed", "unknown":
+		default:
+			continue
+		}
+		data, _ := os.ReadFile(filepath.Join(appDir, statusName)) // #nosec G304 -- path is built from fixed fsx paths and validated config
+		if strings.TrimSpace(string(data)) == "running" {
+			logging.Error("the update unit %s ended without a result; see: journalctl -u %s", unit, unit)
+			_ = WriteStatus(appDir, "failed")
+		}
+		releaseLock(lockFile)
+		return
+	}
 }
 
 func WriteStatus(appDir, status string) error {
