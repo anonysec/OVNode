@@ -147,7 +147,9 @@ LogLevel=info
 
 `DataDir`, `OpenVpnRoot` and `LogDir` are derived from `Instance` when empty.
 `TlsCertFile`/`TlsKeyFile` override the node PKI's server certificate for the
-API. `LogLevel` accepts `debug`, `info`, `warn`, `error`.
+API. `ovnode tls` fills them in if they are empty. With `TlsMethod=letsencrypt`
+the installer issues the certificate as its last step; if that fails, the node
+keeps its self-signed one. `LogLevel` accepts `debug`, `info`, `warn`, `error`.
 
 **OpenVPN tuning is not in `.env`.** It is `state/openvpn.json`, managed from
 the panel: protocol, port, extra ports, max clients, keepalive, redirect,

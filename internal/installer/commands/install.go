@@ -95,7 +95,6 @@ func Install(c *Config, runner Runner) error {
 	if _, err := assets.Write(c.AppDir); err != nil {
 		return err
 	}
-	schemeHost := c.schemeHost()
 	scheme := "http"
 	if c.TLSMethod != "none" {
 		scheme = "https"
@@ -159,6 +158,8 @@ func Install(c *Config, runner Runner) error {
 	// [7/7] Command
 	stage(7, 7, "CLI and summary")
 	c.installCLI()
+	c.issueLetsEncrypt(runner)
+	schemeHost := c.schemeHost()
 	if err := c.writeSetupInfo(runner); err != nil {
 		return err
 	}
@@ -194,16 +195,18 @@ func (c *Config) successCard(where, scheme string) {
 	c.printCertificate()
 }
 
+// servedCert is the certificate the agent answers the panel with.
+func (c *Config) servedCert() string {
+	if path := firstNonEmpty(c.TLSCert, c.EnvGet("TlsCertFile")); path != "" {
+		return path
+	}
+	return filepath.Join(c.OpenVPNRoot, "server", "pki", "issued", "server.crt")
+}
+
 // printCertificate shows the API certificate the panel pins, including the
 // PEM an operator can paste into another tool.
 func (c *Config) printCertificate() {
-	path := c.TLSCert
-	if path == "" {
-		path = c.EnvGet("TlsCertFile")
-	}
-	if path == "" {
-		path = filepath.Join(c.OpenVPNRoot, "server", "pki", "issued", "server.crt")
-	}
+	path := c.servedCert()
 	raw, err := os.ReadFile(path) // #nosec G304 -- path is built from fixed fsx paths and validated config
 	if err != nil {
 		return
@@ -298,14 +301,32 @@ func (c *Config) ensureOpenVPNDirs() error {
 	return nil
 }
 
-// setupTLS is a thin wrapper: ca init (run above) is the PKI source;
-// custom TLS files are copied when provided.
+// setupTLS checks the inputs. A custom pair is declared in .env as given, and
+// the self-signed default is the PKI certificate from `ca init`. Let's Encrypt
+// needs the installed CLI and comes last (issueLetsEncrypt).
 func (c *Config) setupTLS(r Runner) error {
 	if c.TLSMethod == "custom" {
 		if c.TLSKey == "" || c.TLSCert == "" {
 			return fmt.Errorf("custom TLS key/cert files not found")
 		}
 	}
-	// letsencrypt/selfsigned are handled by the panel PKI flow.
 	return nil
+}
+
+// issueLetsEncrypt runs the CLI's own `tls le`, which also declares the files
+// in .env and arranges the renewal. If the certificate cannot be issued, the
+// node stays usable with its self-signed one, and the summary says so.
+func (c *Config) issueLetsEncrypt(r Runner) {
+	if c.TLSMethod != "letsencrypt" && c.TLSMethod != "letsencrypt-ip" {
+		return
+	}
+	cli := filepath.Join(c.AppDir, "ovnode.sh")
+	err := r.Run("env", "AppDir="+c.AppDir, "Instance="+c.Instance, "bash", cli, "tls", "le", c.TLSDomain)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "  Let's Encrypt certificate for %s was not issued (%v).\n"+
+			"  The node uses its self-signed certificate. Retry with: %s tls le %s\n", c.TLSDomain, err, c.CLIName, c.TLSDomain)
+		c.TLSMethod = "selfsigned"
+		return
+	}
+	c.TLSCert, c.TLSKey = c.EnvGet("TlsCertFile"), c.EnvGet("TlsKeyFile")
 }

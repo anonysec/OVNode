@@ -395,11 +395,34 @@ _existing_tls_pair_usable() {  # <key> <cert> → 0 when an intact, unexpired pa
 #
 # So the node writes to its own directory. An install that already declares
 # TlsKeyFile/TlsCertFile keeps using them, which is what the .env is for.
-node_tls_paths() {
+node_tls_paths() {  # where `ovnode tls` puts a pair: key, then certificate
     local key cert
     key="$(env_get "$AppDir/.env" TlsKeyFile)"
     cert="$(env_get "$AppDir/.env" TlsCertFile)"
-    printf '%s\n%s\n' "${key:-/etc/ovnode/tls/privkey.pem}" "${cert:-/etc/ovnode/tls/fullchain.pem}"
+    local dir="/etc/${INSTANCE:-${Instance:-ovnode}}/tls"
+    printf '%s\n%s\n' "${key:-$dir/privkey.pem}" "${cert:-$dir/fullchain.pem}"
+}
+
+# The certificate the agent serves: the declared one, or the server certificate
+# of the node's own PKI. The agent falls back to the same file (TLSMaterial).
+served_cert_file() {
+    local cert; cert="$(env_get "$AppDir/.env" TlsCertFile)"
+    printf '%s' "${cert:-$OPENVPN_ROOT/server/pki/issued/server.crt}"
+}
+
+# Fill in a .env key that is missing or empty. A key that has a value is the
+# operator's and stays.
+env_declare() {  # env_declare FILE KEY VALUE
+    local file="$1" key="$2" value="$3" tmp
+    [[ -z "$(env_get "$file" "$key")" ]] || return 0
+    tmp="$(mktemp "$file.XXXXXX")" || return 1
+    if awk -F= -v k="$key" '$1 != k' "$file" > "$tmp" && printf '%s=%s\n' "$key" "$value" >> "$tmp"; then
+        chmod --reference="$file" "$tmp" 2>/dev/null || chmod 600 "$tmp"
+        chown --reference="$file" "$tmp" 2>/dev/null || true
+        mv -f "$tmp" "$file" && return 0
+    fi
+    rm -f "$tmp"
+    return 1
 }
 
 generate_selfsigned() {
@@ -526,10 +549,18 @@ issue_letsencrypt() {
         --accountemail "$email" >/dev/null 2>&1 \
         || die "Failed to issue Let's Encrypt certificate for $domain (is port 80 free and the domain pointed here?)"
 
+    # acme.sh runs the reload command after every renewal. The agent reads the
+    # files .env names, so the renewed pair has to be copied there as well.
+    local dest_key dest_cert reload
+    { read -r dest_key; read -r dest_cert; } < <(node_tls_paths)
+    printf -v reload 'cp -f %q %q; cp -f %q %q; systemctl restart %q >/dev/null 2>&1 || true' \
+        "$outdir/privkey.pem" "$dest_key" "$outdir/fullchain.pem" "$dest_cert" "$SYSTEMD_SERVICE"
+    mkdir -p "$(dirname "$dest_key")" "$(dirname "$dest_cert")"
+    ( umask 077; : >> "$dest_key" )
     "$HOME/.acme.sh/acme.sh" --install-cert -d "$domain" \
         --key-file "$outdir/privkey.pem" \
         --fullchain-file "$outdir/fullchain.pem" \
-        --reloadcmd "systemctl restart $SYSTEMD_SERVICE >/dev/null 2>&1 || true" >/dev/null 2>&1 \
+        --reloadcmd "$reload" >/dev/null 2>&1 \
         || die "Failed to install certificate to $outdir"
     TLS_KEY="$outdir/privkey.pem"; TLS_CERT="$outdir/fullchain.pem"
     render_ok "certificate installed to $outdir"
@@ -542,13 +573,9 @@ setup_tls() {
         letsencrypt)    issue_letsencrypt "$TLS_DOMAIN" "0" ;;
         letsencrypt-ip) issue_letsencrypt "$TLS_DOMAIN" "1" ;;
         custom)
-            local out="/etc/letsencrypt/${TLS_DOMAIN:-node}"
-            mkdir -p "$out"
-            cp "$TLS_KEY" "$out/privkey.pem"
-            cp "$TLS_CERT" "$out/fullchain.pem"
-            TLS_KEY="$out/privkey.pem"; TLS_CERT="$out/fullchain.pem"
-            render_ok "custom certificate installed to $out"
-            ;;
+            # The agent refuses to start with a pair that does not match.
+            _existing_tls_pair_usable "$TLS_KEY" "$TLS_CERT" \
+                || die "The certificate is expired or does not belong to the key: $TLS_CERT $TLS_KEY" "$EX_ERROR" ;;
     esac
 }
 
