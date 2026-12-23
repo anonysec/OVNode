@@ -55,7 +55,7 @@ common web-server port, so use it only when it is free. For a second instance
 on the same host:
 
 ```bash
-Instance=node2 VpnPorts=1194 ApiPort=2084 bash install.sh -y
+Instance=node2 VpnPorts=1195 ApiPort=2084 bash install.sh -y
 # or: bash install.sh --instance node2 ...
 ```
 
@@ -68,7 +68,6 @@ Instance=node2 VpnPorts=1194 ApiPort=2084 bash install.sh -y
 | `ApiKey` | generated | Shared secret, minimum 16 characters |
 | `VpnPorts` | `1194` | Primary port, then extra ports (e.g. `8443`); pick a free port |
 | `Proto` | `udp` | `udp`, `tcp`, or `both` |
-| `VpnNetwork` | derived | VPN pool base address (default `10.66.<pair>.0` /23) |
 | `Ipv6` | off | `1` adds a ULA pool and an IPv6 route push |
 | `TlsMethod` | `selfsigned` | `selfsigned`, `letsencrypt`, `letsencrypt-ip`, `custom` |
 | `PanelIp` | — | Restrict `/sync` callers to this IP/CIDR |
@@ -89,6 +88,10 @@ TCP, from one agent:
   shared.
 - The instance owns a /23: UDP uses the first /24, TCP the second, so the two
   tun devices never share a subnet. NAT covers the /23 once.
+- A node with the default paths uses `10.66.0.0/23`, whatever its name. Give a
+  second node on the same host its own range: add for example
+  `VpnNetwork=10.66.2.0` to its `.env` (only the third number counts, and it
+  must be even), then `systemctl restart <instance>-nat <instance>`.
 - Every client profile carries a `<connection>` block per protocol and port,
   so one `.ovpn` works on networks that block UDP and on networks that block
   TCP. See [ISP-COMPAT.md](ISP-COMPAT.md).
@@ -121,7 +124,10 @@ TCP, from one agent:
 /etc/cron.d/<instance>-purge
 /etc/logrotate.d/<instance>
 /etc/sysctl.d/99-<instance>.conf
-/var/backups/<instance>-*
+/var/backups/
+├── node-<instance>-<time>.tar.gz, node-pki-<instance>-<time>.tar.gz   ovnode backup
+├── node-code-<instance>-<time>.tar.gz, ovnode-state-pre-update-<time>.tar.gz   update
+└── <instance>-pre-purge-data/, <instance>-pre-purge-openvpn/   uninstall --purge
 ```
 
 Every path is derived from `Instance`; two instances never share a file.
@@ -193,11 +199,14 @@ apply under live sessions. The preview reports the first kind as
 
 ## Panel API
 
-Every route is under `/sync` and requires the `key` header. The important
-ones for operators:
+Every route is under `/sync` and, except for `health`, requires the `key`
+header. The important ones for operators:
 
-- `GET /sync/health` — version, certificate expiry, uptime (no auth)
-- `GET /sync/status` — live sessions, limits, node health
+- `GET /sync/health` — `status: ok` while the agent answers, nothing else (no
+  auth)
+- `GET /sync/status` — version, uptime, load, whether OpenVPN runs, expiry of the
+  API, CA and server certificates, CRL state, recent errors, update state
+- `GET /sync/sessions` — live sessions
 - Live session rows also carry best-effort `platform` and `client` values from
   OpenVPN peer info; both are empty when the client does not report them.
 - `GET /sync/usage` — per-user counters and epochs
