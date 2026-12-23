@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -133,7 +134,9 @@ func FreshServerConf(proto string) string {
 		lines = append(lines, `push "block-outside-dns"`)
 	}
 	for _, route := range cfg.PushRoutes {
-		lines = append(lines, fmt.Sprintf(`push "route %s"`, route))
+		if option := routeOption(route); option != "" {
+			lines = append(lines, fmt.Sprintf(`push "%s"`, option))
+		}
 	}
 
 	enabled, prefix := cfg.IPv6Enabled, cfg.IPv6Prefix
@@ -191,6 +194,20 @@ func FreshServerConf(proto string) string {
 	lines = append(lines, "duplicate-cn")
 
 	return strings.Join(lines, "\n") + "\n"
+}
+
+// routeOption renders a CIDR as the option a client accepts. `route` takes an
+// address and a netmask; clients refuse "10.0.0.0/8" with "must be a valid
+// address". IPv6 has its own option, which does take a prefix length.
+func routeOption(cidr string) string {
+	_, network, err := net.ParseCIDR(cidr)
+	if err != nil {
+		return ""
+	}
+	if len(network.Mask) == net.IPv4len {
+		return "route " + network.IP.String() + " " + net.IP(network.Mask).String()
+	}
+	return "route-ipv6 " + network.String()
 }
 
 // upperCiphers maps our lower-case cipher names to OpenVPN's upper-case
