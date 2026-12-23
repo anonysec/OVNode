@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: MIT
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
 
 # Duplicate function check: shared shell functions exist exactly once.
 echo "=== duplicate function check ==="
@@ -50,7 +51,7 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/tls" "$WORK/app"
 printf 'TlsKeyFile=%s/tls/privkey.pem\nTlsCertFile=%s/tls/fullchain.pem\n' "$WORK" "$WORK" > "$WORK/app/.env"
 AppDir="$WORK/app" TLS_REGENERATE=1 bash -c '. "'"$ROOT_DIR"'/internal/assets/lib.sh"; generate_selfsigned' >/dev/null 2>&1
-openssl x509 -in "$WORK/tls/fullchain.pem" -noout -text | grep -q "IP Address:" || { echo "FAIL: no IP SAN"; exit 1; }
+grep -q "IP Address:" <<<"$(openssl x509 -in "$WORK/tls/fullchain.pem" -noout -text)" || { echo "FAIL: no IP SAN"; exit 1; }
 echo "ok: self-signed cert includes IP SAN"
 rm -rf "$WORK"
 
