@@ -328,6 +328,7 @@ func applySettingsPatch(patch SettingsPatch) (ChangeConfigResult, error) {
 			logging.Event(fsx.LogFile(), "config: restore client template: %v", err)
 		}
 		invalidateCachedOVPN()
+		supervisors.sync(old.Protos())
 	}
 	EnsureServerConf()
 	if err := EnsureClientTemplate(); err != nil {
@@ -338,7 +339,7 @@ func applySettingsPatch(patch SettingsPatch) (ChangeConfigResult, error) {
 
 	restart := restartNeeded(old, next)
 	if restart {
-		if OpenVPNIsRunning() && !RestartOpenVPN() {
+		if !applyRestart() {
 			rollback()
 			return ChangeConfigResult{RestartRequired: true}, fmt.Errorf("OpenVPN restart failed")
 		}
@@ -396,6 +397,7 @@ func applyConfigChange(c cfgChange) (ChangeConfigResult, error) {
 			logging.Event(fsx.LogFile(), "config: restore client template: %v", err)
 		}
 		invalidateCachedOVPN()
+		supervisors.sync(old.Protos())
 	}
 	if EnsureServerConf() {
 		// configuration files were rewritten
@@ -409,7 +411,7 @@ func applyConfigChange(c cfgChange) (ChangeConfigResult, error) {
 	restart := restartNeeded(old, next)
 
 	if restart {
-		if OpenVPNIsRunning() && !RestartOpenVPN() {
+		if !applyRestart() {
 			rollback()
 			return ChangeConfigResult{RestartRequired: true}, fmt.Errorf("OpenVPN restart failed")
 		}

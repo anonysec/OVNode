@@ -6,6 +6,7 @@ package ovpn
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -105,8 +106,10 @@ func RestartOpenVPN() bool {
 	if pki.IsInstalledTree() {
 		// openvpn is a child of ovnode.service: kill the pid and let the
 		// supervisor respawn it. systemctl restart of ovnode is the hard
-		// fallback via the CLI.
-		if RestartOpenVPNChild() {
+		// fallback via the CLI. A protocol that was selected since the last
+		// start has no child yet; it is started, not killed right after.
+		started := supervisors.sync(currentSettings().Protos())
+		if restartChildren(started) || len(started) > 0 {
 			return true
 		}
 	}
@@ -114,13 +117,34 @@ func RestartOpenVPN() bool {
 	return ReloadOpenVPN()
 }
 
-// RestartOpenVPNChild kills the supervised OpenVPN child (via the pid file);
-// the serve loop's Wait() reaps it and starts a fresh one. Returns false when
-// there is no supervised child to restart.
-func RestartOpenVPNChild() bool {
+// applyRestart brings the children in line with settings that were just saved:
+// it stops deselected protocols, starts new ones and restarts the ones that
+// stay. A protocol that stays selected but is down at this moment is not an
+// error; the supervisor starts it with the new configuration.
+func applyRestart() bool {
+	protos := currentSettings().Protos()
+	started := supervisors.sync(protos)
+	if !supervisors.covers(protos) {
+		return false
+	}
+	for _, proto := range protos {
+		if !slices.Contains(started, proto) && pidFileAlive(pki.PIDFile(proto)) {
+			return restartChildren(started) || ReloadOpenVPN()
+		}
+	}
+	return true
+}
+
+// restartChildren kills the supervised children of the selected protocols
+// (via their pid files) except those in skip; the serve loop's Wait() reaps
+// them and starts fresh ones. Returns false when there was none to restart.
+func restartChildren(skip []string) bool {
 	killed := false
-	for _, pidFile := range pidFiles() {
-		if killPidFile(pidFile) {
+	for _, proto := range currentSettings().Protos() {
+		if slices.Contains(skip, proto) {
+			continue
+		}
+		if killPidFile(pki.PIDFile(proto)) {
 			killed = true
 		}
 	}
