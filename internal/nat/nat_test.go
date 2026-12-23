@@ -10,13 +10,15 @@ import (
 	"strings"
 	"testing"
 
+	"ovnode/internal/fsx"
 	"ovnode/internal/settings"
+	"ovnode/internal/testenv"
 )
 
 // TestMain points the settings lookup away from a node installed on this host.
 func TestMain(m *testing.M) {
 	settingsPath = func() string { return "/nonexistent/openvpn.json" }
-	os.Exit(m.Run())
+	testenv.Run(m, fsx.EnvFileSource)
 }
 
 func writeConf(t *testing.T, content string) string {
