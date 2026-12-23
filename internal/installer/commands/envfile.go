@@ -81,21 +81,15 @@ func (c *Config) writeSetupInfo(runner Runner) error {
 	if host == "" {
 		host = primaryIP(runner)
 	}
-	cert := c.TLSCert
-	if cert == "" {
-		cert = c.EnvGet("TlsCertFile")
-	}
 	var b strings.Builder
 	b.WriteString("# OVNode connection details\n")
 	fmt.Fprintf(&b, "Address: %s\n", host)
 	fmt.Fprintf(&b, "Port: %s\n", c.Port)
 	fmt.Fprintf(&b, "Protocol: %s\n", scheme)
 	fmt.Fprintf(&b, "API Key: %s\n", c.APIKey)
-	if cert != "" {
-		if data, err := os.ReadFile(cert); err == nil { // #nosec G304 -- path is built from fixed fsx paths and validated config
-			b.WriteString("Certificate:\n")
-			b.Write(data)
-		}
+	if data, err := os.ReadFile(c.servedCert()); err == nil { // #nosec G304 -- path is built from fixed fsx paths and validated config
+		b.WriteString("Certificate:\n")
+		b.Write(data)
 	}
 	return os.WriteFile(path, []byte(b.String()), 0o600)
 }

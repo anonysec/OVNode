@@ -531,8 +531,7 @@ node_tls() {
         [[ -f "$envfile" ]] || die "Not installed ($envfile missing)" "$EX_NOTINSTALLED"
         check_root
         local certfile
-        certfile="$(env_get "$envfile" TlsCertFile)"
-        [[ -n "$certfile" ]] || certfile="/etc/ovnode/tls/fullchain.pem"
+        certfile="$(served_cert_file)"
         [[ -f "$certfile" ]] || die "Certificate file not found: $certfile" "$EX_ERROR"
         local node port tls scheme host
         node="$(env_get "$envfile" Instance)"; : "${node:=ovnode}"
@@ -561,7 +560,8 @@ node_tls() {
         if [[ -f "$envfile" ]]; then
             method="$(tls_method_of "$envfile")"; : "${method:=selfsigned}"
             keyfile="$(env_get "$envfile" TlsKeyFile)"
-            certfile="$(env_get "$envfile" TlsCertFile)"
+            : "${keyfile:=$OPENVPN_ROOT/server/pki/private/server.key}"
+            certfile="$(served_cert_file)"
             expiry="$(openssl x509 -enddate -noout -in "$certfile" 2>/dev/null | cut -d= -f2 || true)"
         else
             render_warn "not installed — the paths below are where the installer would put them"
@@ -576,7 +576,7 @@ node_tls() {
         render_kv "Selfsigned" "ovnode tls selfsigned"
         render_kv "Encrypt"    "ovnode tls le IP|DOMAIN"
         render_kv "Custom"     "ovnode tls custom CERT KEY"
-        render_line "  the paths come from .env — this writes the certificate, never the file"
+        render_line "  the paths come from .env; if it names none, they are added there"
         return 0
     fi
 
@@ -604,33 +604,36 @@ node_tls() {
         *) die "ovnode tls: unknown option '$TLS_ACTION'  (see: ovnode tls)" "$EX_USAGE" ;;
     esac
     setup_tls || return "$EX_ERROR"
-    node_tls_install_to_declared "$TLS_KEY" "$TLS_CERT"
+    node_tls_install "$TLS_KEY" "$TLS_CERT"
+    # The file holds the previous certificate; `ovnode info` prints live values
+    # when it is gone.
+    rm -f "$(node_data_dir)/setup-info"
     render_ok "Certificate updated — restarting the node agent"
+    render_note "A panel that stored the old certificate needs the new one: ${CLI_NAME} tls cert"
     node_service_action restart
 }
 
-# Put the issued pair where the agent will look for it.
+# Put the new pair where the agent looks for it.
 #
-# .env declared the paths at install and is not edited since: it is a
-# declaration, and the job here is to fulfil it rather than to record where the
-# files happened to land. setup_tls writes wherever the chosen method wants,
-# which is not necessarily either of those.
-node_tls_install_to_declared() {
-    local want_key="$1" want_cert="$2" envfile="$AppDir/.env"
-    local decl_key decl_cert
-    decl_key="$(env_get "$envfile" TlsKeyFile)"
-    decl_cert="$(env_get "$envfile" TlsCertFile)"
-    [[ -n "$decl_key" && -n "$decl_cert" ]] || return 0   # TLS is off; nothing to serve
-    [[ "$decl_key" == "$want_key" ]] && return 0
-    mkdir -p "$(dirname "$decl_key")" "$(dirname "$decl_cert")" \
+# A path that .env declares is used as it is. A fresh install declares none and
+# the agent serves its PKI certificate; without a declaration the new pair would
+# never be served, so the two missing lines are added.
+node_tls_install() {  # node_tls_install KEY CERT
+    local key="$1" cert="$2" envfile="$AppDir/.env" dest_key dest_cert
+    { read -r dest_key; read -r dest_cert; } < <(node_tls_paths)
+    mkdir -p "$(dirname "$dest_key")" "$(dirname "$dest_cert")" \
         || die "Could not create the certificate directory" "$EX_ERROR"
-    cp -f "$want_key" "$decl_key" || die "Could not install the key at $decl_key" "$EX_ERROR"
-    cp -f "$want_cert" "$decl_cert" || die "Could not install the certificate at $decl_cert" "$EX_ERROR"
-    secure_tls_files "$decl_key" "$decl_cert"
+    if [[ ! "$key" -ef "$dest_key" ]]; then
+        ( umask 077; cp -f "$key" "$dest_key" ) || die "Could not install the key at $dest_key" "$EX_ERROR"
+    fi
+    if [[ ! "$cert" -ef "$dest_cert" ]]; then
+        cp -f "$cert" "$dest_cert" || die "Could not install the certificate at $dest_cert" "$EX_ERROR"
+    fi
+    chmod 600 "$dest_key" && chmod 644 "$dest_cert" \
+        || die "Could not set the permissions of $dest_key and $dest_cert" "$EX_ERROR"
+    env_declare "$envfile" TlsKeyFile "$dest_key" && env_declare "$envfile" TlsCertFile "$dest_cert" \
+        || die "Could not add TlsKeyFile and TlsCertFile to $envfile" "$EX_ERROR"
 }
-
-
-
 
 # Roll back to the newest pre-update code snapshot (update failover).
 do_rollback() {
@@ -713,8 +716,7 @@ do_auth() {
             # copies into the panel, so both are shown here, bold, like the key
             # always was. The certificate is public; the key is not.
             render_key "API key" "$key"
-            certfile="$(env_get "$AppDir/.env" TlsCertFile)"
-            [[ -n "$certfile" ]] || certfile="/etc/ovnode/tls/fullchain.pem"
+            certfile="$(served_cert_file)"
             if [[ -f "$certfile" ]]; then
                 render_key "Certificate" "$(cat "$certfile")"
             fi
@@ -798,7 +800,7 @@ do_info() {
     key="$(env_get "$envfile" ApiKey)"
     scheme="http"; [[ "$tls" != "none" ]] && scheme="https"
     host="$(primary_ip)"
-    certfile="$(env_get "$envfile" TlsCertFile)"; [[ -n "$certfile" ]] || certfile="/etc/ovnode/tls/fullchain.pem"
+    certfile="$(served_cert_file)"
     printf '# OVNode connection details\n'
     printf 'Address: %s\n' "$host"
     printf 'Port: %s\n' "$port"
@@ -999,14 +1001,15 @@ show_help_full() {
     CI=true             implies -y
 
   .env
-    Written once by the installer and never by this tool. It owns the boot
+    Written once by the installer. It owns the boot
     settings outright — Instance, DataDir, ApiPort, ApiKey,
     TlsKeyFile, TlsCertFile — because the agent cannot open its
     state without DataDir and cannot bind without the ports. Edit it freely;
     changes take effect on restart.
 
     `ovnode auth rotate` prints a new key and the line to change rather than
-    writing it, for the same reason. Nothing edits this file after install.
+    writing it, for the same reason. The one exception is `ovnode tls`: it adds
+    TlsKeyFile and TlsCertFile if they are missing, and never changes them.
 
     The API key lives here, not in the panel. It is printed by the installer and
     by `ovnode auth key`; neither can be recovered elsewhere, so losing .env means
