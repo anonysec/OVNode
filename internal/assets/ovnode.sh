@@ -277,43 +277,62 @@ do_node_logs() {
 }
 
 do_node_backup() {
-    backup_dir "$DATA_BASE" "node"
-    backup_dir "$OPENVPN_ROOT/server/pki" "node-pki"
+    backup_dir "$DATA_BASE" "node" "$INSTANCE"
+    backup_dir "$OPENVPN_ROOT/server/pki" "node-pki" "$INSTANCE"
     prune_backups "${BACKUP_KEEP:-14}"
 }
 
-# Keep only the newest N tarballs this installer writes (/var/backups).
+# What a tarball is, from its name alone: prints "data own", "pki own", "data
+# legacy", "pki legacy", or nothing for a file that is not a backup of this node.
+#
+# Backups are node-[pki-][pre-restore-]<instance>-<stamp>. Older ones carry the
+# name of the archived directory in place of the instance, so every node's PKI
+# backup was called node-pki-pki-<stamp>: whose it is cannot be told ("legacy").
+backup_kind() {
+    local id kind="data"
+    [[ "$(basename "$1")" =~ ^node-(.+)-[0-9]{8}-[0-9]{6}\.tar\.gz$ ]] || return 0
+    id="${BASH_REMATCH[1]}"
+    case "$id" in
+        "$INSTANCE"|"pre-restore-$INSTANCE") printf 'data own'; return 0 ;;
+        code-*) return 0 ;;  # a code snapshot; `ovnode rollback` owns those
+        pki-*)  kind="pki"; id="${id#pki-}" ;;
+    esac
+    id="${id#pre-restore-}"
+    if [[ "$id" == "$INSTANCE" ]]; then
+        printf '%s own' "$kind"
+    elif [[ "$kind" == "pki" && "$id" == "pki" ]] \
+        || [[ "$kind" == "data" && "$id" == "$(basename "$DATA_BASE")" ]]; then
+        printf '%s legacy' "$kind"
+    fi
+}
+
+# Keep the newest N backups of this node: N of its state and N of its PKI. A
+# legacy file is left alone unless this is the default instance, the only one
+# that is allowed to assume it is alone.
 prune_backups() {
-    local keep="${1:-14}" i=0 f
-    [[ "$keep" =~ ^[0-9]+$ ]] || keep=14
-    shopt -s nullglob
-    local files=(/var/backups/node-*.tar.gz /var/backups/node-pki-*.tar.gz)
-    shopt -u nullglob
-    ((${#files[@]} > keep)) || return 0
+    local keep="${1:-14}" f kind n_data=0 n_pki=0
+    [[ "$keep" =~ ^[1-9][0-9]*$ ]] || keep=14
     while IFS= read -r f; do
-        i=$((i + 1))
-        if ((i > keep)); then rm -f "$f"; fi
-    done < <(ls -1t "${files[@]}" 2>/dev/null)
+        kind="$(backup_kind "$f")"
+        [[ "$kind" == *" own" || "$INSTANCE" == "ovnode" ]] || continue
+        case "$kind" in
+            data*) n_data=$((n_data + 1)); ((n_data <= keep)) || rm -f -- "$f" ;;
+            pki*)  n_pki=$((n_pki + 1)); ((n_pki <= keep)) || rm -f -- "$f" ;;
+        esac
+    done < <(data_backup_files)
     return 0
 }
 
 # ── Restore ────────────────────────────────────────────────────────────
 # What `ovnode backup` saves is what `ovnode restore` puts back: $DATA_BASE (node
-# state) and the OpenVPN PKI, one tarball each. Code snapshots
-# (node-*-code-*) are a different thing and are never listed here —
-# `ovnode rollback` owns those.
+# state) and the OpenVPN PKI, one tarball each.
 
-data_backup_files() {  # every restorable tarball, one path per line
-    shopt -s nullglob
-    local files=(/var/backups/node-*.tar.gz)
-    shopt -u nullglob
+data_backup_files() {  # every backup this node can restore, newest first
     local f
-    for f in "${files[@]}"; do
-        case "$(basename "$f")" in
-            *-code-*) continue ;;
-            *) printf '%s\n' "$f" ;;
-        esac
-    done
+    while IFS= read -r f; do
+        [[ -n "$(backup_kind "$f")" ]] && printf '%s\n' "$f"
+    done < <(ls -1t "$(backup_root)"/node-*.tar.gz 2>/dev/null)
+    return 0
 }
 
 list_data_backups() {
@@ -323,11 +342,11 @@ list_data_backups() {
     done < <(data_backup_files)
     render_line ""
     if (( ${#files[@]} == 0 )); then
-        render_line "${B}Data backups${NC} in /var/backups"
+        render_line "${B}Data backups${NC} in $(backup_root)"
         render_line "    none — create one with: ${CLI_NAME} backup"
         return 0
     fi
-    render_line "${B}Data backups${NC} in /var/backups"
+    render_line "${B}Data backups${NC} in $(backup_root)"
     # render_kv_w at a width computed from the filenames. This listing hand-
     # rolled its own 2-space indent and its own 44-wide column, which put it out
     # of line with every render_kv row on every other screen; and at the shared
@@ -351,9 +370,9 @@ list_data_backups() {
 # Where an archive is unpacked. Its name decides, so the PKI backup cannot
 # land on the node state by a wrong guess.
 restore_target_dir() {
-    case "$(basename "$1")" in
-        node-pki-*) printf '%s' "$(dirname "$OPENVPN_ROOT/server/pki")" ;;
-        *)          printf '%s' "$(dirname "$DATA_BASE")" ;;
+    case "$(backup_kind "$1")" in
+        pki*) printf '%s' "$(dirname "$OPENVPN_ROOT/server/pki")" ;;
+        *)    printf '%s' "$(dirname "$DATA_BASE")" ;;
     esac
 }
 
@@ -370,8 +389,10 @@ do_restore() {
     case "$name" in
         */*|.*) die "Invalid backup name: $name" "$EX_USAGE" ;;
     esac
-    local src="/var/backups/$name"
+    local src; src="$(backup_root)/$name"
     [[ -f "$src" ]] || die "No such backup: $name — '${CLI_NAME} restore' lists them" "$EX_USAGE"
+    local kind; kind="$(backup_kind "$name")"
+    [[ -n "$kind" ]] || die "Not a backup of this node ($INSTANCE): $name — '${CLI_NAME} restore' lists them" "$EX_USAGE"
     tar -tzf "$src" >/dev/null 2>&1 || die "Not a readable backup archive: $src" "$EX_ERROR"
     validate_archive_members "$src" || die "Backup contains unsafe members (path traversal or symlink): $name" "$EX_ERROR"
 
@@ -381,13 +402,15 @@ do_restore() {
     scheme="http"; [[ "$tls" != "none" ]] && scheme="https"
 
     render_kv "Restoring" "$name"
+    [[ "$kind" == *" own" ]] \
+        || render_warn "This backup's name does not say which node it is from. On a host with several nodes, make sure it is this one."
     confirm "Replace the current node data with this backup?" n || die "Cancelled."
 
     # Safety copy first, through the same helper `ovnode backup` uses.
     local before after f safety=()
     before="$(data_backup_files)"
-    backup_dir "$DATA_BASE" "node-pre-restore"
-    backup_dir "$OPENVPN_ROOT/server/pki" "node-pki-pre-restore"
+    backup_dir "$DATA_BASE" "node-pre-restore" "$INSTANCE"
+    backup_dir "$OPENVPN_ROOT/server/pki" "node-pki-pre-restore" "$INSTANCE"
     after="$(data_backup_files)"
     while IFS= read -r f; do
         [[ -n "$f" ]] || continue
@@ -473,7 +496,7 @@ auto_backup_cli() {
             systemctl daemon-reload
             systemctl enable --now ovnode-backup.timer >/dev/null 2>&1 \
                 || die "Could not enable the backup timer (systemd available?)"
-            render_ok "Auto backup enabled: daily at ${time}, keeping ${keep} tarballs"
+            render_ok "Auto backup enabled: daily at ${time}, keeping ${keep} backups"
             ;;
         off)
             systemctl disable --now ovnode-backup.timer >/dev/null 2>&1 || true
@@ -617,8 +640,14 @@ do_rollback() {
         die "An update transaction is interrupted — run: ovnode recover-update" "$EX_ERROR"
     fi
     local snap
-    snap="$(latest_snapshot node)"
-    [[ -n "$snap" ]] || die "No code snapshot in /var/backups — nothing to roll back to" "$EX_ERROR"
+    snap="$(latest_snapshot node "$(basename "$AppDir")")"
+    [[ -n "$snap" ]] || die "No code snapshot of $AppDir in $(backup_root) — nothing to roll back to" "$EX_ERROR"
+    # Two app dirs may share a basename; the .env inside the snapshot settles it.
+    local snap_node this_node
+    snap_node="$(tar xzf "$snap" -O "$(basename "$AppDir")/.env" 2>/dev/null | sed -n 's/^Instance=//p' | head -1 | tr -d '\r' || true)"
+    this_node="$(env_get "$AppDir/.env" Instance)"
+    [[ -z "$snap_node" || -z "$this_node" || "$snap_node" == "$this_node" ]] \
+        || die "The newest snapshot belongs to node '$snap_node', not '$this_node': $snap" "$EX_ERROR"
     # Code-only rollback keeps live state. The previous binary cannot decode
     # v2 usage counters and would overwrite them, so refuse before touching
     # any service; a verified state restore replaces those files instead.
@@ -647,7 +676,7 @@ do_rollback() {
     if wait_health "${scheme}://127.0.0.1:${port}/sync/health" 45; then
         render_ok "Rolled back and healthy"
     else
-        die "Rollback did not restore health — snapshot at $snap, data backups in /var/backups." "$EX_ERROR"
+        die "Rollback did not restore health — snapshot at $snap, data backups in $(backup_root)." "$EX_ERROR"
     fi
 }
 

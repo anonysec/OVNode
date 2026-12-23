@@ -156,17 +156,23 @@ validate_archive_members() {
 
 
 
-# backup_dir() and the code snapshots below share one root. BackupRoot
-# exists for the test suite and for an off-box backup target; unset, every
-# tarball lands where it always has, /var/backups.
-backup_dir() {
-    local src="$1" label="$2"
+# backup_root() is the one place for backups and code snapshots alike.
+# BackupRoot exists for the test suite and for an off-box backup target; unset,
+# every tarball lands where it always has, /var/backups.
+backup_root() { printf '%s' "${BackupRoot:-/var/backups}"; }
+
+# The tail every tarball name ends in, as a glob: with `*` instead, the files of
+# `ovnode` would include those of a second instance called `ovnode-b`.
+STAMP_GLOB='[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]'
+
+backup_dir() {  # backup_dir <dir> <label> <owner> → <label>-<owner>-<stamp>.tar.gz
+    local src="$1" label="$2" owner="$3"
     [[ -d "$src" ]] || return 0
-    local root="${BackupRoot:-/var/backups}"
+    local root; root="$(backup_root)"
     mkdir -p "$root"
     local stamp; stamp="$(date +%Y%m%d-%H%M%S)"
     local base; base="$(basename "$src")"
-    local file="$root/${label}-${base}-${stamp}.tar.gz"
+    local file="$root/${label}-${owner}-${stamp}.tar.gz"
     # Contains the PKI (CA private key).
     # with the API key: root-only from the start, not the caller's umask.
     local old_umask; old_umask="$(umask)"
@@ -600,33 +606,11 @@ resolve_host() {
     getent hosts "$host" 2>/dev/null | awk '{ print $1; exit }' || true
 }
 
-# Code-tree snapshots for update failover: keep the newest $keep.
-snapshot_code() {  # snapshot_code <dir> <label> [keep=2] → prints the file
-    local dir="$1" label="$2" keep="${3:-2}"
-    [[ -d "$dir" ]] || die "Not installed ($dir missing)" "$EX_ERROR"
-    local root="${BackupRoot:-/var/backups}"
-    mkdir -p "$root"
-    local stamp base file
-    stamp="$(date +%Y%m%d-%H%M%S)"
-    base="$(basename "$dir")"
-    file="$root/${label}-code-${base}-${stamp}.tar.gz"
-    tar -czf "$file" -C "$(dirname "$dir")" "$base" 2>/dev/null \
-        || die "Could not snapshot $dir" "$EX_ERROR"
-    render_ok "snapshot  $file"
-    # Read the list line by line: `rm -f $old` word-splits on whitespace and
-    # globs the result, so a label containing a space deletes the wrong set.
-    local old=() line
-    while IFS= read -r line; do
-        [[ -n "$line" ]] && old+=("$line")
-    done < <(ls -t "$root/${label}"-code-*.tar.gz 2>/dev/null | tail -n +$((keep + 1)) || true)
-    if (( ${#old[@]} )); then
-        rm -f -- "${old[@]}"
-    fi
-    printf '%s' "$file"
-}
-
-latest_snapshot() {  # latest_snapshot <label> → prints newest code snapshot or empty
-    ls -t "${BackupRoot:-/var/backups}/$1"-code-*.tar.gz 2>/dev/null | head -1 || true
+# The updater writes one code snapshot per update as
+# <label>-code-<basename of the app dir>-<stamp>.tar.gz.
+latest_snapshot() {  # latest_snapshot <label> <app-dir-basename> → newest file, or empty
+    # shellcheck disable=SC2086 # STAMP_GLOB must expand
+    ls -t "$(backup_root)/$1-code-$2"-$STAMP_GLOB.tar.gz 2>/dev/null | head -1 || true
 }
 
 # ── Host / install-mode probes ─────────────────────────────────────────
