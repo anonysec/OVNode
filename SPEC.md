@@ -4,20 +4,31 @@ One-page contract for the node agent. Phase 2 may delete anything not listed
 here; nothing listed here may change behavior.
 
 ## Features that survive
-- `/sync/*` HTTP API: health, status, usage, sessions, logs, config, restart,
-  renew-cert, update, user create/status/limit/delete/disconnect/reset-usage,
-  download/ovpn, users bulk-limits, push creds/pki. Auth: `key` header + panel
-  pairing lease (X-Panel-ID), TLS pinned CA.
+- `/sync/*` HTTP API: health, status, usage, sessions, events, logs, config,
+  restart, renew-cert, update, user create/status/limit/delete/disconnect/
+  reset-usage, download/ovpn, backup, users bulk-limits, push creds/pki. Auth:
+  `key` header + panel pairing lease (X-Panel-ID), TLS pinned CA; `health` alone
+  needs none.
+- Config changes: `restart_required` means that `server.conf` changes and every
+  client reconnects, `hot_reload` that sessions stay up. A preview applies
+  nothing.
 - Live session rows carry additive best-effort `platform`/`client` peer-info
   fields; both are empty when the client does not report them.
-- `ovnode` CLI: status config info update enable disable restart restart-vpn
-  logs backup restore auto-backup tls rollback recover-update uninstall
-  completion help start stop; `ovnode rollback` refuses on v2 counters.
+- `ovnode` CLI: status config info auth edit edit-env update enable disable
+  start stop restart (`restart core`) logs backup restore auto-backup tls
+  rollback uninstall completion help, and the older names restart-vpn and
+  recover-update; `--instance` selects another node; `ovnode rollback` refuses
+  on v2 counters.
 - Hooks: connect/disconnect via the same binary; generation-safe accounting.
 - PKI: CA init, client/server issuance, revocation (CRL), partial-identity
   preservation, exact owned-hook repair.
-- NAT: `VPN_NAT_ENABLED` enrollment, owned rules only (`ovnode-nat` /
-  `ovnode-redirect` comments), primary+extra port sync via `nat apply`.
+- NAT: enabled by `VpnNatEnabled` in `/etc/default/<instance>-nat`. `nat apply`
+  takes the primary and extra ports from `state/openvpn.json` and touches only
+  rules with this instance's comment, `<instance>-nat` or
+  `<instance>-redirect`.
+- Several nodes per host: `Instance` selects every path, unit, NAT comment and
+  backup name. The VPN range is the exception: nodes with default paths share
+  `10.66.0.0/23` unless `VpnNetwork` is set in `.env`.
 - Installer: install/update/uninstall, pre-update state snapshot + verified
   restore, release binary verified against the release SHA256SUMS before
   install, native systemd units.
@@ -28,8 +39,9 @@ here; nothing listed here may change behavior.
   malformed/empty/unknown version = unavailable, never zeroed.
 - `totals`/`totals_epochs` same contributor set; epoch format
   `<nanos>-<counter>`.
-- Profile/resume/cache file formats; `.env` keys (never edited by code paths
-  except installer-owned writes).
+- Profile/resume/cache file formats; `.env` keys. Only the installer writes
+  `.env`, with two exceptions on the operator's command: `ovnode edit-env`, and
+  `ovnode tls`, which adds `TlsCertFile`/`TlsKeyFile` if they are empty.
 - Exit codes and CLI output shape (fd 2, colour rules).
 
 ## Invariants (each has a test)
@@ -43,7 +55,6 @@ here; nothing listed here may change behavior.
   cleanup; disabled tombstone retention.
 
 ## Explicitly out
-- Node-room for several nodes per host (single-node layout only).
 - Second NAT script (`ovnode-nat.sh` removed; native binary only).
 - Browser/web UI tied to addon features not changing node behavior.
 - Deprecated hook names / legacy counter read-limits beyond the v0 entry.
