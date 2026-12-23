@@ -19,6 +19,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -43,13 +44,17 @@ func IdentitySHA(name, key string) string {
 //   - compute a sha256 of every included member
 //
 // addTree is the archive-side wrapper: source root -> archive prefix.
-func addToArchive(w *tar.Writer, src, prefix string, members map[string]string) error {
+// A directory listed in skip is left out: the caller archives it by itself.
+func addToArchive(w *tar.Writer, src, prefix string, members map[string]string, skip ...string) error {
 	return filepath.Walk(src, func(p string, info os.FileInfo, werr error) error {
 		if werr != nil {
 			return nil
 		}
 		if p == src {
 			return nil
+		}
+		if info.IsDir() && slices.Contains(skip, p) {
+			return filepath.SkipDir
 		}
 		base := filepath.Base(p)
 		if base == "update-maintenance" || base == "update-state.json" {
@@ -125,6 +130,26 @@ func readEnv(path string) map[string]string {
 	return out
 }
 
+// Limits on a bundle, for writing and restoring alike. A user is about eight
+// files and 100 manifest bytes per file, so 10000 users stay far below both.
+const (
+	maxBundleMembers  = 500_000
+	maxBundleManifest = 64 << 20
+)
+
+// readManifest reads the manifest member and reports one that is too large, as
+// a cut-off manifest would only look like bad JSON.
+func readManifest(r io.Reader) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(r, maxBundleManifest+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxBundleManifest {
+		return nil, fmt.Errorf("manifest exceeds %d bytes", maxBundleManifest)
+	}
+	return raw, nil
+}
+
 // Bundle writes the state safety snapshot and returns its final path.
 func Bundle(appDir, nodeData, ovpnRoot, backupRoot, node, fromVersion string) (string, error) {
 	now := time.Now().UTC()
@@ -197,13 +222,19 @@ func Bundle(appDir, nodeData, ovpnRoot, backupRoot, node, fromVersion string) (s
 		return "", err
 	}
 
-	// data/
-	if err := addToArchive(tw, nodeData, "data", members); err != nil {
+	ovpnDirs := []string{"server", "ccd", "ovnode"}
+	// data/, without the OpenVPN directories below: by default they sit under
+	// the data directory, and every file in them was archived twice.
+	var skip []string
+	for _, sub := range ovpnDirs {
+		skip = append(skip, filepath.Join(ovpnRoot, sub))
+	}
+	if err := addToArchive(tw, filepath.Clean(nodeData), "data", members, skip...); err != nil {
 		cleanup()
 		return "", err
 	}
 	// openvpn/{server,ccd,ovnode}
-	for _, sub := range []string{"server", "ccd", "ovnode"} {
+	for _, sub := range ovpnDirs {
 		src := filepath.Join(ovpnRoot, sub)
 		if info, err := os.Stat(src); err == nil && info.IsDir() {
 			if err := addToArchive(tw, src, filepath.ToSlash(filepath.Join("openvpn", sub)), members); err != nil {
@@ -360,7 +391,7 @@ func Bundle(appDir, nodeData, ovpnRoot, backupRoot, node, fromVersion string) (s
 				return "", err
 			}
 			if h.Name == "manifest.json" {
-				raw, rerr := io.ReadAll(io.LimitReader(tv2, 1<<20))
+				raw, rerr := readManifest(tv2)
 				if rerr != nil {
 					_ = vf2.Close()
 					cleanup()
@@ -389,6 +420,11 @@ func Bundle(appDir, nodeData, ovpnRoot, backupRoot, node, fromVersion string) (s
 		if mf2 != "ovnode-state" {
 			cleanup()
 			return "", fmt.Errorf("bundle verification failed: bad manifest")
+		}
+		// A bundle that Restore would refuse is no safety net.
+		if len(members) > maxBundleMembers {
+			cleanup()
+			return "", fmt.Errorf("bundle verification failed: %d files, limit %d", len(members), maxBundleMembers)
 		}
 	}
 	if err := os.Rename(tmp, final); err != nil {
@@ -471,7 +507,7 @@ func Restore(bundle, appDir, dataBase, ovpnRoot string) error {
 		}
 		if h.Name == "manifest.json" {
 			var rerr error
-			rawManifest, rerr = io.ReadAll(io.LimitReader(tr2, 1<<20))
+			rawManifest, rerr = readManifest(tr2)
 			if rerr != nil {
 				return fmt.Errorf("unsafe state backup: read manifest: %w", rerr)
 			}
@@ -487,7 +523,7 @@ func Restore(bundle, appDir, dataBase, ovpnRoot string) error {
 	if manifest.Format != "ovnode-state" {
 		return fmt.Errorf("unsafe state backup: bad manifest")
 	}
-	if len(manifest.Members) > 10000 {
+	if len(manifest.Members) > maxBundleMembers {
 		return fmt.Errorf("unsafe state backup: too many members")
 	}
 	for rel := range manifest.Members {
