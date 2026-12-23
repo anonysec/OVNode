@@ -162,7 +162,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /sync/status", s.guard(s.handleStatus, false))
 	mux.HandleFunc("GET /sync/usage", s.guard(s.handleUsage, false))
 	mux.HandleFunc("GET /sync/sessions", s.guard(s.handleSessions, false))
-	mux.HandleFunc("GET /sync/events", s.gzipSkip(s.guard(s.handleEvents, false)))
+	mux.HandleFunc("GET /sync/events", s.guard(s.handleEvents, false))
 	mux.HandleFunc("GET /sync/logs", s.guard(s.handleLogs, false))
 	mux.HandleFunc("GET /sync/config", s.guard(s.handleConfigGet, false))
 	mux.HandleFunc("POST /sync/config", longWrite(s.guard(s.handleConfigPost, false)))
@@ -175,8 +175,8 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("DELETE /sync/user/{uid}", s.guard(s.handleUserDelete, true))
 	mux.HandleFunc("POST /sync/user/{uid}/disconnect", s.guard(s.handleUserDisconnect, false))
 	mux.HandleFunc("POST /sync/user/{uid}/reset-usage", s.guard(s.handleResetUsage, false))
-	mux.HandleFunc("GET /sync/download/ovpn/{uid}", s.gzipSkip(s.guard(s.handleDownloadOVPN, true)))
-	mux.HandleFunc("GET /sync/backup", s.gzipSkip(s.guard(s.handleBackup, true)))
+	mux.HandleFunc("GET /sync/download/ovpn/{uid}", s.guard(s.handleDownloadOVPN, true))
+	mux.HandleFunc("GET /sync/backup", s.guard(s.handleBackup, true))
 	mux.HandleFunc("POST /sync/users", s.guard(s.handleBulkLimits, false))
 	mux.HandleFunc("PUT /sync/users/{cn}", s.guard(s.handlePushCreds, false))
 	mux.HandleFunc("PUT /sync/pki", s.guard(s.handlePushPKI, true))
@@ -229,59 +229,77 @@ func (s *Server) recoveryMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// gzipSkip marks a route as raw (the .ovpn download), independent of
-// the URL path. Registered through routes() so a new raw route only has
-// to set the flag once.
-func (s *Server) gzipSkip(h http.HandlerFunc) http.HandlerFunc {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r = r.WithContext(context.WithValue(r.Context(), gzipSkipCtx{}, true))
-		h(w, r)
-	})
-}
-
-type gzipSkipCtx struct{}
-
 // gzipMiddleware compresses JSON responses when the client accepts gzip, which
-// keeps high-traffic usage reports small on the wire.
+// keeps high-traffic usage reports small on the wire. It runs outside the
+// router, so it cannot know the route; the response headers decide. Everything
+// that is not JSON (the backup archive, a profile, the event stream) and
+// everything that states its own length or encoding passes through unchanged.
 func gzipMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if v, ok := r.Context().Value(gzipSkipCtx{}).(bool); ok && v {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if r.Pattern == "GET /sync/download/ovpn/{uid}" || r.Pattern == "GET /sync/events" {
-			next.ServeHTTP(w, r)
-			return
-		}
 		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 			next.ServeHTTP(w, r)
 			return
 		}
-		w.Header().Set("Content-Encoding", "gzip")
-		w.Header().Set("Vary", "Accept-Encoding")
-		gz := gzip.NewWriter(w)
-		defer gz.Close()
-		next.ServeHTTP(&gzipWriter{ResponseWriter: w, gz: gz}, r)
+		g := &gzipWriter{ResponseWriter: w}
+		defer g.close()
+		next.ServeHTTP(g, r)
 	})
 }
 
 type gzipWriter struct {
 	http.ResponseWriter
-	gz *gzip.Writer
+	gz      *gzip.Writer // nil while the response passes through
+	started bool
+}
+
+func (g *gzipWriter) WriteHeader(code int) {
+	if !g.started && code >= http.StatusOK {
+		g.started = true
+		h := g.Header()
+		if strings.HasPrefix(h.Get("Content-Type"), "application/json") &&
+			h.Get("Content-Length") == "" && h.Get("Content-Encoding") == "" {
+			h.Set("Content-Encoding", "gzip")
+			h.Add("Vary", "Accept-Encoding")
+			g.gz = gzip.NewWriter(g.ResponseWriter)
+		}
+	}
+	g.ResponseWriter.WriteHeader(code)
 }
 
 func (g *gzipWriter) Write(b []byte) (int, error) {
+	if !g.started {
+		g.WriteHeader(http.StatusOK)
+	}
+	if g.gz == nil {
+		return g.ResponseWriter.Write(b)
+	}
 	return g.gz.Write(b)
 }
 
 func (g *gzipWriter) Flush() {
-	_ = g.gz.Flush()
+	if !g.started {
+		g.WriteHeader(http.StatusOK)
+	}
+	if g.gz != nil {
+		_ = g.gz.Flush()
+	}
 	if f, ok := g.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
 }
 
+func (g *gzipWriter) close() {
+	if g.gz != nil {
+		_ = g.gz.Close()
+	}
+}
+
 func (g *gzipWriter) Unwrap() http.ResponseWriter { return g.ResponseWriter }
+
+// handler is the whole request path, as served.
+func (s *Server) handler() http.Handler {
+	return gzipMiddleware(s.panelAllowMiddleware(s.recoveryMiddleware(s.routes())))
+}
 
 // ListenAndServe serves the /sync API over TLS.
 //
@@ -304,7 +322,7 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 			Certificates: []tls.Certificate{cert},
 			MinVersion:   tls.VersionTLS12,
 		},
-		Handler: gzipMiddleware(s.panelAllowMiddleware(s.recoveryMiddleware(s.routes()))),
+		Handler: s.handler(),
 	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.ListenAndServeTLS("", "") }()

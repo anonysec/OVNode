@@ -371,6 +371,7 @@ func TestFirstBootSetupPrintsOnce(t *testing.T) {
 // be compressed for high-traffic nodes.
 func TestGzipMiddlewareCompressesWhenAccepted(t *testing.T) {
 	h := gzipMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(strings.Repeat("x", 1024)))
 	}))
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
