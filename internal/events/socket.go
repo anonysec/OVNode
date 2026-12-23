@@ -195,7 +195,7 @@ type killRequest struct {
 
 // Tests replace these to avoid a live management socket.
 var (
-	killSession     = ovpn.SendCommandsToProtocol
+	killSession     = ovpn.SendClientKills
 	sessionsForKill = ovpn.ManagementSessionsForCN
 )
 
@@ -229,15 +229,7 @@ func runKill(req killRequest) {
 			logging.Event(fsx.LogFile(), "events: rejected non-numeric client id %q", req.CID)
 			return
 		}
-		var (
-			replies []string
-			err     error
-		)
-		if req.Proto == "" {
-			replies, err = ovpn.SendCommands([]string{"client-kill " + req.CID})
-		} else {
-			replies, err = killSession(req.Proto, []string{"client-kill " + req.CID})
-		}
+		replies, err := killSession(req.Proto, []string{"client-kill " + req.CID})
 		if err == nil {
 			for _, reply := range replies {
 				if strings.Contains(strings.ToUpper(reply), "SUCCESS") {

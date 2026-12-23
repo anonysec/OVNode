@@ -138,15 +138,7 @@ func reapOnce(now time.Time, grace time.Duration, state *reapState) []string {
 // killSessionForReaper sends one targeted client-kill. Any SUCCESS reply from
 // the session's own management socket confirms the command was accepted.
 func killSessionForReaper(cid, proto string) error {
-	var (
-		replies []string
-		err     error
-	)
-	if proto != "" {
-		replies, err = ovpn.SendCommandsToProtocol(proto, []string{"client-kill " + cid})
-	} else {
-		replies, err = ovpn.SendCommands([]string{"client-kill " + cid})
-	}
+	replies, err := ovpn.SendClientKills(proto, []string{"client-kill " + cid})
 	if err != nil {
 		return err
 	}
