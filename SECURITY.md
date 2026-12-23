@@ -19,17 +19,17 @@ or email the maintainer address listed on the repository profile.
 Include: affected version(s), steps to reproduce, impact. Acknowledgement
 within 7 days, fix timeline within 30 days, 90-day disclosure after fix.
 
-## Threat model notes
-
-- The API key is the full node control secret: any holder can push PKI,
-  restart or trigger a self-update. Treat it like a root credential and
-  rotate it with `ovnode auth rotate` on suspected exposure.
-- A single panel holds the node lease; a second panel is refused with 409.
-- The self-updater only runs a root-owned, non-writable `install.sh`.
-
 ## Threat model
 
-The API key grants full control of the node (users, restart, update, PKI push). The key must travel only over TLS and be rotated by reinstall. A node trusts one panel at a time (30-minute lease).
+- The API key is the full node control secret: any holder can push PKI,
+  restart or trigger a self-update. Treat it like a root credential, send it
+  only over TLS, and replace it on suspected exposure: `ovnode auth rotate`
+  prints a new key but does not install it. Put it into `.env` as `ApiKey`, run
+  `ovnode restart` and give the panel the same key. The old key works until that
+  restart. A reinstall is not needed.
+- A single panel holds the node lease (30 minutes, renewed by its requests); a
+  second panel is refused with 409.
+- The self-updater only runs a root-owned, non-writable `install.sh`.
 
 ## Scope
 
