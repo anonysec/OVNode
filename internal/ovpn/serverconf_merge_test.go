@@ -24,3 +24,25 @@ func TestMergeConfDropsDisabledConditionalDirectives(t *testing.T) {
 		t.Errorf("operator line lost:\n%s", got)
 	}
 }
+
+func TestPushRoutesUseTheClientSyntax(t *testing.T) {
+	previewSetup(t)
+	routes := []string{"10.0.0.0/8", "192.168.7.9/24", "203.0.113.5/32", "fd12:3456::1/48"}
+	if _, err := applySettingsPatch(SettingsPatch{PushRoutes: &routes}); err != nil {
+		t.Fatal(err)
+	}
+	conf := FreshServerConf("udp")
+	for _, want := range []string{
+		`push "route 10.0.0.0 255.0.0.0"`,
+		`push "route 192.168.7.0 255.255.255.0"`,
+		`push "route 203.0.113.5 255.255.255.255"`,
+		`push "route-ipv6 fd12:3456::/48"`,
+	} {
+		if !strings.Contains(conf, want+"\n") {
+			t.Errorf("missing %s in\n%s", want, conf)
+		}
+	}
+	if strings.Contains(conf, "route 10.0.0.0/8") {
+		t.Error("the CIDR form is still pushed")
+	}
+}
