@@ -6,6 +6,7 @@ package installer
 import (
 	"archive/tar"
 	"compress/gzip"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -166,5 +167,67 @@ func writeBadBundle(t *testing.T, path string, bad *tar.Header) {
 	}
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// 1,175 users were enough to exceed the old 1 MiB manifest limit, and every
+// later update was refused.
+func TestBundleRestoresManyUsers(t *testing.T) {
+	base := t.TempDir()
+	appDir, nodeData := filepath.Join(base, "app"), filepath.Join(base, "data")
+	ovpnRoot := filepath.Join(nodeData, "openvpn") // the default layout
+	writeTree(t, appDir, map[string]string{".env": "Instance=n1\n"})
+	files := map[string]string{"openvpn/other.txt": "kept"}
+	const users = 3000
+	for i := range users {
+		u := fmt.Sprintf("customer-%05d", i)
+		for _, f := range []string{"config", "limit", "expiry", "usage"} {
+			files["openvpn/ovnode/users/"+u+"/"+f] = u
+		}
+	}
+	writeTree(t, nodeData, files)
+
+	bundle, err := Bundle(appDir, nodeData, ovpnRoot, filepath.Join(base, "backup"), "n1", "1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	f, err := os.Open(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gr, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for tr := tar.NewReader(gr); ; {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen[strings.TrimPrefix(h.Name, "data/")]++
+	}
+	if want := users*4 + 3; len(seen) != want { // + other.txt, node.env, manifest.json
+		t.Errorf("%d members, want %d", len(seen), want)
+	}
+	for name, n := range seen {
+		if n != 1 {
+			t.Fatalf("%s archived %d times", name, n)
+		}
+	}
+
+	restored := filepath.Join(base, "restored")
+	if err := Restore(bundle, filepath.Join(base, "app2"), restored, filepath.Join(restored, "openvpn")); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(restored, "openvpn/ovnode/users/customer-02999/limit")); got != "customer-02999" {
+		t.Errorf("restored user file = %q", got)
+	}
+	if got := readFile(t, filepath.Join(restored, "openvpn/other.txt")); got != "kept" {
+		t.Errorf("file outside the archived directories = %q", got)
 	}
 }
