@@ -10,6 +10,22 @@
     "note": "the panel stores the archive next to its own database backup so a rebuilt node can be restored without reissuing certificates (client.go:DownloadBackup)"
   },
   {
+    "method": "GET",
+    "path": "/sync/config",
+    "request": [],
+    "response": [
+      "dns1",
+      "dns2",
+      "enable_ipv6",
+      "ipv6_prefix"
+    ],
+    "request_at": "internal/node/client.go:GetConfig",
+    "response_at": [
+      "internal/node/management.go:configPayload:cfg"
+    ],
+    "note": "read-only; the panel shows the node's current DNS/IPv6 instead of applying blind"
+  },
+  {
     "method": "POST",
     "path": "/sync/config",
     "request": [
