@@ -170,21 +170,12 @@ func validIface(name string) bool {
 	return true
 }
 
-func rule(op, table, chain string, args ...string) error {
-	if op == "add" {
-		check := execCmd("iptables", append([]string{"-t", table, "-C", chain}, args...)...)
-		if check.Run() == nil {
-			return nil // already present
-		}
-		add := execCmd("iptables", append([]string{"-t", table, "-A", chain}, args...)...)
-		if err := add.Run(); err != nil {
-			return fmt.Errorf("iptables add %s/%s: %w", table, chain, err)
-		}
-		return nil
+func addRule(bin, chain string, args ...string) error {
+	if execCmd(bin, append([]string{"-t", "nat", "-C", chain}, args...)...).Run() == nil {
+		return nil // already present
 	}
-	del := execCmd("iptables", append([]string{"-t", table, "-D", chain}, args...)...)
-	if err := del.Run(); err != nil {
-		return fmt.Errorf("iptables del %s/%s: %w", table, chain, err)
+	if err := execCmd(bin, append([]string{"-t", "nat", "-A", chain}, args...)...).Run(); err != nil {
+		return fmt.Errorf("%s add nat/%s: %w", bin, chain, err)
 	}
 	return nil
 }
@@ -198,30 +189,30 @@ func Apply() error {
 	if iface == "" {
 		return fmt.Errorf("ovnode-nat: no default interface found")
 	}
-	if err := flushOwnRedirects(); err != nil {
+	if err := flushOwnRedirects(cfg.PrimaryPort); err != nil {
 		return err
 	}
-	if err := flushOwnRules("POSTROUTING", "ovnode-nat"); err != nil {
+	if err := flushOwnRules("POSTROUTING", masqueradeTag()); err != nil {
 		return err
 	}
 	v6Prefix, v6On := ipv6Prefix()
 	if v6On {
-		if err := flushOwnRules6("POSTROUTING", "ovnode-nat"); err != nil {
+		if err := flushOwnRules6("POSTROUTING", masqueradeTag()); err != nil {
 			return err
 		}
 	} else {
-		_ = flushOwnRules6("POSTROUTING", "ovnode-nat")
+		_ = flushOwnRules6("POSTROUTING", masqueradeTag())
 	}
 	// Owner-marked so Cleanup never deletes a pre-existing identical
 	// non-owned rule.
-	if err := rule("add", "nat", "POSTROUTING", "-s", cfg.Subnet, "-o", iface, "-m", "comment", "--comment", "ovnode-nat", "-j", "MASQUERADE"); err != nil {
+	if err := addRule("iptables", "POSTROUTING", "-s", cfg.Subnet, "-o", iface, "-m", "comment", "--comment", masqueradeTag(), "-j", "MASQUERADE"); err != nil {
 		return err
 	}
 	// redirects
 	if cfg.PrimaryPort > 0 && cfg.ExtraPorts != "" {
 		for _, p := range strings.Fields(strings.ReplaceAll(cfg.ExtraPorts, ",", " ")) {
 			for _, proto := range []string{"tcp", "udp"} {
-				if err := rule("add", "nat", "PREROUTING", "-p", proto, "--dport", p, "-m", "comment", "--comment", "ovnode-redirect", "-j", "REDIRECT", "--to-ports", strconv.Itoa(cfg.PrimaryPort)); err != nil {
+				if err := addRule("iptables", "PREROUTING", "-p", proto, "--dport", p, "-m", "comment", "--comment", redirectTag(), "-j", "REDIRECT", "--to-ports", strconv.Itoa(cfg.PrimaryPort)); err != nil {
 					return err
 				}
 			}
@@ -230,7 +221,7 @@ func Apply() error {
 
 	if v6On {
 		_ = execCmd("sysctl", "-w", "net.ipv6.conf.all.forwarding=1").Run()
-		if err := rule6("add", "POSTROUTING", v6Prefix, iface); err != nil {
+		if err := addRule("ip6tables", "POSTROUTING", "-s", v6Prefix, "-o", iface, "-m", "comment", "--comment", masqueradeTag(), "-j", "MASQUERADE"); err != nil {
 			return err
 		}
 	}
@@ -263,91 +254,84 @@ func ipv6Prefix() (string, bool) {
 	return p, true
 }
 
-func rule6(op, chain, prefix, iface string) error {
-	args := []string{"-s", prefix, "-o", iface, "-m", "comment", "--comment", "ovnode-nat", "-j", "MASQUERADE"}
-	if op == "add" {
-		check := execCmd("ip6tables", append([]string{"-t", "nat", "-C", chain}, args...)...)
-		if check.Run() == nil {
-			return nil
-		}
-		add := execCmd("ip6tables", append([]string{"-t", "nat", "-A", chain}, args...)...)
-		if err := add.Run(); err != nil {
-			return fmt.Errorf("ip6tables add %s/%s: %w", "nat", chain, err)
-		}
-		return nil
-	}
-	return execCmd("ip6tables", append([]string{"-t", "nat", "-D", chain}, args...)...).Run()
-}
+// legacyRedirectTag marked the redirects of every instance before the tags
+// carried the instance name.
+const legacyRedirectTag = "ovnode-redirect"
 
-func flushOwnRules6(chain, comment string) error {
-	out, err := execCmd("ip6tables", "-t", "nat", "-S", chain).Output()
-	if err != nil {
-		return fmt.Errorf("ovnode-nat: list ip6 rules: %w", err)
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		if !strings.Contains(line, comment) {
-			continue
-		}
-		if !strings.HasPrefix(line, "-A "+chain) {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
-			continue
-		}
-		fields[0] = "-D"
-		if err := execCmd("ip6tables", append([]string{"-t", "nat"}, fields...)...).Run(); err != nil {
-			return fmt.Errorf("ovnode-nat: delete ip6 rule: %w", err)
-		}
-	}
-	return nil
-}
+// The owner tags name the instance, so two nodes on one host never delete each
+// other's rules. For the default instance they equal the tags older versions
+// used, which is what lets an upgrade find and replace its rules.
+func masqueradeTag() string { return fsx.InstanceName() + "-nat" }
+func redirectTag() string   { return fsx.InstanceName() + "-redirect" }
 
 // flushOwnRedirects removes redirect rules previously created by this
-// package, so a removed or changed extra port stops redirecting. A failure
+// instance, so a removed or changed extra port stops redirecting. A failure
 // to list rules aborts the apply: silently continuing would leave stale
 // redirects in place.
-func flushOwnRedirects() error {
-	return flushOwnRules("PREROUTING", "ovnode-redirect")
+//
+// Rules with the old shared tag belong to this instance only if they point at
+// its own port.
+func flushOwnRedirects(primary int) error {
+	own := redirectTag()
+	return flushRules("iptables", "PREROUTING", func(fields []string) bool {
+		switch option(fields, "--comment") {
+		case own:
+			return true
+		case legacyRedirectTag:
+			return option(fields, "--to-ports") == strconv.Itoa(primary)
+		}
+		return false
+	})
 }
 
 func flushOwnRules(chain, comment string) error {
-	out, err := execCmd("iptables", "-t", "nat", "-S", chain).Output()
+	return flushRules("iptables", chain, func(fields []string) bool { return option(fields, "--comment") == comment })
+}
+
+func flushOwnRules6(chain, comment string) error {
+	return flushRules("ip6tables", chain, func(fields []string) bool { return option(fields, "--comment") == comment })
+}
+
+// option returns the value that follows name in an iptables rule.
+func option(fields []string, name string) string {
+	for i := 0; i+1 < len(fields); i++ {
+		if fields[i] == name {
+			return fields[i+1]
+		}
+	}
+	return ""
+}
+
+func flushRules(bin, chain string, owned func([]string) bool) error {
+	out, err := execCmd(bin, "-t", "nat", "-S", chain).Output()
 	if err != nil {
-		return fmt.Errorf("ovnode-nat: list %s rules: %w", chain, err)
+		return fmt.Errorf("ovnode-nat: list %s %s rules: %w", bin, chain, err)
 	}
 	for _, line := range strings.Split(string(out), "\n") {
-		if !strings.Contains(line, comment) {
-			continue
-		}
-		if !strings.HasPrefix(line, "-A "+chain) {
-			continue
-		}
 		fields := strings.Fields(line)
-		if len(fields) == 0 {
+		if len(fields) < 2 || fields[0] != "-A" || fields[1] != chain {
+			continue
+		}
+		// iptables quotes a comment that has more than letters, digits, - and _
+		// (an instance name may contain a dot); -D wants the bare value.
+		for i := range fields {
+			fields[i] = strings.Trim(fields[i], `"`)
+		}
+		if !owned(fields) {
 			continue
 		}
 		fields[0] = "-D"
-		if err := execCmd("iptables", append([]string{"-t", "nat"}, fields...)...).Run(); err != nil {
-			return fmt.Errorf("ovnode-nat: delete %s rule: %w", chain, err)
+		if err := execCmd(bin, append([]string{"-t", "nat"}, fields...)...).Run(); err != nil {
+			return fmt.Errorf("ovnode-nat: delete %s %s rule: %w", bin, chain, err)
 		}
 	}
 	return nil
 }
 
+// Cleanup removes the rules of this instance. It goes by the owner tag and not
+// by the current settings, which may have changed since the rules were added.
 func Cleanup() {
-	cfg := LoadConfig()
-	iface := defaultIface()
-	if iface != "" {
-		_ = rule("del", "nat", "POSTROUTING", "-s", cfg.Subnet, "-o", iface, "-m", "comment", "--comment", "ovnode-nat", "-j", "MASQUERADE")
-	}
-	if cfg.PrimaryPort > 0 && cfg.ExtraPorts != "" {
-		for _, p := range strings.Fields(strings.ReplaceAll(cfg.ExtraPorts, ",", " ")) {
-			for _, proto := range []string{"tcp", "udp"} {
-				_ = rule("del", "nat", "PREROUTING", "-p", proto, "--dport", p, "-m", "comment", "--comment", "ovnode-redirect", "-j", "REDIRECT", "--to-ports", strconv.Itoa(cfg.PrimaryPort))
-			}
-		}
-	}
-	_ = flushOwnRules6("POSTROUTING", "ovnode-nat")
-
+	_ = flushOwnRedirects(LoadConfig().PrimaryPort)
+	_ = flushOwnRules("POSTROUTING", masqueradeTag())
+	_ = flushOwnRules6("POSTROUTING", masqueradeTag())
 }
