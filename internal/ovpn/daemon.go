@@ -9,7 +9,9 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -17,6 +19,28 @@ import (
 	"ovnode/internal/logging"
 	"ovnode/internal/pki"
 )
+
+// stopGrace is how long a child gets to act on SIGTERM before SIGKILL.
+const stopGrace = 10 * time.Second
+
+// supervisors is the set of protocols this process keeps alive. It exists only
+// in `ovnode serve`: a hook or a CLI call has no children, so its zero value
+// supervises nothing.
+type supervisorSet struct {
+	mu      sync.Mutex
+	ctx     context.Context
+	running map[string]*supervisedChild
+	// stopping holds the last retired child per protocol, so a protocol that
+	// is selected again does not race its predecessor for the port.
+	stopping map[string]<-chan struct{}
+}
+
+type supervisedChild struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+var supervisors supervisorSet
 
 // SuperviseOpenVPN runs the OpenVPN daemon as a child of the agent process.
 //
@@ -29,15 +53,71 @@ func SuperviseOpenVPN(ctx context.Context) bool {
 	if !pki.IsInstalledTree() {
 		return false
 	}
-	started := false
-	for _, proto := range currentSettings().Protos() {
-		conf := fsx.ServerConf(proto)
-		if _, err := os.Stat(conf); err != nil {
+	supervisors.mu.Lock()
+	supervisors.ctx = ctx
+	supervisors.running = map[string]*supervisedChild{}
+	supervisors.stopping = map[string]<-chan struct{}{}
+	supervisors.mu.Unlock()
+	return len(supervisors.sync(currentSettings().Protos())) > 0
+}
+
+// covers reports whether every protocol has a supervised child. A process that
+// supervises nothing has nothing to miss.
+func (s *supervisorSet) covers(protos []string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ctx == nil || s.ctx.Err() != nil {
+		return true
+	}
+	for _, proto := range protos {
+		if s.running[proto] == nil {
+			return false
+		}
+	}
+	return true
+}
+
+// sync makes the supervised children match protos: it retires the children of
+// deselected protocols and starts the missing ones, whose names it returns.
+// Without it a switch from udp to tcp kept the old server running and never
+// started the new one.
+func (s *supervisorSet) sync(protos []string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ctx == nil || s.ctx.Err() != nil {
+		return nil
+	}
+	for proto, child := range s.running {
+		if !slices.Contains(protos, proto) {
+			logging.Info("openvpn %s is no longer selected, stopping it", proto)
+			child.cancel()
+			s.stopping[proto] = child.done
+			delete(s.running, proto)
+		}
+	}
+	var started []string
+	for _, proto := range protos {
+		if s.running[proto] != nil {
 			continue
 		}
-		go supervise(ctx, proto)
-		go ensureStatusReadable(ctx, proto)
-		started = true
+		if _, err := os.Stat(fsx.ServerConf(proto)); err != nil {
+			continue
+		}
+		ctx, cancel := context.WithCancel(s.ctx)
+		child := &supervisedChild{cancel: cancel, done: make(chan struct{})}
+		previous := s.stopping[proto]
+		delete(s.stopping, proto)
+		s.running[proto] = child
+		go func() {
+			defer close(child.done)
+			defer cancel()
+			if previous != nil {
+				<-previous
+			}
+			go ensureStatusReadable(ctx, proto)
+			supervise(ctx, proto)
+		}()
+		started = append(started, proto)
 	}
 	return started
 }
@@ -94,11 +174,16 @@ func supervise(ctx context.Context, proto string) {
 		}
 		started := time.Now()
 		cmd := exec.CommandContext(ctx, "openvpn", "--config", conf) // #nosec G204 -- fixed binary with validated arguments
+		// SIGTERM, not the default SIGKILL: OpenVPN removes its tun device
+		// and tells its clients that it is going away.
+		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+		cmd.WaitDelay = stopGrace
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGTERM}
 		lw := &logLineWriter{}
 		cmd.Stdout = io.MultiWriter(lw, io.Discard)
 		cmd.Stderr = lw
-		if err := cmd.Run(); err != nil {
+		err := cmd.Run()
+		if err != nil && ctx.Err() == nil {
 			logging.Warn("openvpn child exited: %v", err)
 		}
 		select {
