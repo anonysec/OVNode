@@ -53,3 +53,33 @@ func TestSnapshotCodeCarriesVersionAndMode(t *testing.T) {
 		t.Fatalf("binary lost its executable bit: %o", modes["ovnode/ovnode-server"])
 	}
 }
+
+// Each app tree keeps its own two snapshots; `ovnode` is a prefix of `ovnode-b`.
+func TestSnapshotCodePrunesOnlyItsOwnTree(t *testing.T) {
+	root := t.TempDir()
+	backups := filepath.Join(root, "backups")
+	for _, dir := range []string{"ovnode", "ovnode-b", "backups"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{
+		"node-code-ovnode-20250101-000000", "node-code-ovnode-20250102-000000",
+		"node-code-ovnode-b-20240101-000000", "node-code-ovnode-b-20240102-000000",
+	} {
+		if err := os.WriteFile(filepath.Join(backups, name+".tar.gz"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := SnapshotCode(filepath.Join(root, "ovnode"), backups, "node"); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{
+		"node-code-ovnode-20250101-000000": false, "node-code-ovnode-20250102-000000": true,
+		"node-code-ovnode-b-20240101-000000": true, "node-code-ovnode-b-20240102-000000": true,
+	} {
+		if _, err := os.Stat(filepath.Join(backups, name+".tar.gz")); (err == nil) != want {
+			t.Errorf("%s exists = %v, want %v", name, err == nil, want)
+		}
+	}
+}

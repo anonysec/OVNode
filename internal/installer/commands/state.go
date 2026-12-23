@@ -173,6 +173,10 @@ func (c *Config) backupRoot() string {
 	if c.BackupDir != "" {
 		return c.BackupDir
 	}
+	// The CLI reads the same variable, so rollback finds what update saved.
+	if v := os.Getenv("BackupRoot"); v != "" {
+		return v
+	}
 	return "/var/backups"
 }
 

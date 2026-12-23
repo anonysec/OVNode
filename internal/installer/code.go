@@ -11,13 +11,13 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 )
 
 // SnapshotCode archives the installed app tree so `ovnode rollback` can put
-// the exact previous release back. The shell installer's snapshot_code uses
-// the same name and layout: <label>-code-<base>-<stamp>.tar.gz with <base>/
-// as the archive root.
+// the exact previous release back. The name and layout are what the CLI looks
+// for: <label>-code-<base>-<stamp>.tar.gz with <base>/ as the archive root.
 func SnapshotCode(appDir, backupRoot, label string) (string, error) {
 	base := filepath.Base(appDir)
 	stamp := time.Now().Format("20060102-150405")
@@ -86,12 +86,15 @@ func SnapshotCode(appDir, backupRoot, label string) (string, error) {
 		_ = os.Remove(tmp)
 		return "", err
 	}
-	pruneCodeSnapshots(backupRoot, label, 2)
+	pruneCodeSnapshots(backupRoot, label+"-code-"+base, 2)
 	return final, nil
 }
 
-func pruneCodeSnapshots(backupRoot, label string, keep int) {
-	matches, _ := filepath.Glob(filepath.Join(backupRoot, label+"-code-*.tar.gz"))
+// pruneCodeSnapshots keeps the newest snapshots of one app tree. The stamp is
+// matched digit by digit, so `ovnode` does not prune those of `ovnode-b`.
+func pruneCodeSnapshots(backupRoot, prefix string, keep int) {
+	stamp := strings.Repeat("[0-9]", 8) + "-" + strings.Repeat("[0-9]", 6)
+	matches, _ := filepath.Glob(filepath.Join(backupRoot, prefix+"-"+stamp+".tar.gz"))
 	sort.Sort(sort.Reverse(sort.StringSlice(matches)))
 	for i := keep; i < len(matches); i++ {
 		_ = os.Remove(matches[i])
