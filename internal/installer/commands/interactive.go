@@ -89,9 +89,11 @@ func Interactive(c *Config) error {
 	return nil
 }
 
-func firstNonEmpty(value, fallback string) string {
-	if strings.TrimSpace(value) == "" {
-		return fallback
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
 	}
-	return value
+	return ""
 }
