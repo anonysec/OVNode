@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+
+	"ovnode/internal/fsx"
 )
 
 const lockName = ".update.lock"
@@ -73,14 +75,22 @@ func TriggerUpdate(appDir, version string) error {
 	marker := filepath.Join(appDir, statusName)
 	_ = os.WriteFile(marker, []byte("running\n"), 0o600)
 
-	cmd := exec.Command("systemd-run", "--unit=ovnode-update-"+sanitizeUnit(appDir), "--collect", "--quiet", // #nosec G204 -- fixed binary with validated arguments
-		"--setenv=AppDir="+appDir, "--setenv=Version="+version,
-		"/bin/bash", installer, "update")
+	// Name the whole instance, not just its AppDir: an installer that only
+	// knows the directory derives the first node's unit and data paths.
+	unit := "ovnode-update-" + sanitizeUnit(appDir)
+	args := []string{"--unit=" + unit, "--collect", "--quiet"}
+	for _, kv := range [][2]string{
+		{"AppDir", appDir}, {"Version", version}, {"Instance", fsx.InstanceName()},
+		{"DataDir", fsx.OVNodeDir()}, {"OpenVpnRoot", fsx.OpenVPNRoot()}, {"LogDir", fsx.LogDir()},
+	} {
+		args = append(args, "--setenv="+kv[0]+"="+kv[1])
+	}
+	args = append(args, "/bin/bash", installer, "update")
+	cmd := exec.Command("systemd-run", args...) // #nosec G204 -- fixed binary with validated arguments
 	cmd.Dir = appDir
 	cmd.Env = []string{
 		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 		"HOME=/root",
-		"AppDir=" + appDir,
 		"AppDir=" + appDir,
 	}
 	if version != "" {

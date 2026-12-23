@@ -97,37 +97,36 @@ func FromEnv() *Config {
 // finalize derives every path and name from the instance. It is idempotent
 // and never overwrites an explicit value (flag or environment), so it can run
 // once in FromEnv and again after the flags are parsed.
+//
+// An installed tree declares its own identity and paths in .env, and callers
+// such as the panel update pass only AppDir. Falling back to the product
+// defaults there would update the first node's unit and data instead.
 func (c *Config) finalize() {
+	if c.AppDir == "" {
+		c.AppDir = os.Getenv("AppDir")
+	}
+	if c.Instance == "" && c.AppDir != "" {
+		if v := c.EnvGet("Instance"); nodeNameRe.MatchString(v) {
+			c.Instance = v
+		}
+	}
 	if c.Instance == "" {
 		c.Instance = "ovnode"
 	}
 	if c.AppDir == "" {
-		if v := envOr("AppDir", ""); v != "" {
-			c.AppDir = v
-		} else {
-			c.AppDir = "/opt/" + c.Instance
-		}
+		c.AppDir = "/opt/" + c.Instance
 	}
 	if c.DataBase == "" {
-		if v := envOr("DataDir", ""); v != "" {
-			c.DataBase = v
-		} else {
-			c.DataBase = "/var/lib/" + c.Instance
-		}
+		c.DataBase = firstNonEmpty(c.declared("DataDir"), os.Getenv("DataDir"), "/var/lib/"+c.Instance)
 	}
 	if c.OpenVPNRoot == "" {
-		if v := envOr("OpenVpnRoot", ""); v != "" {
-			c.OpenVPNRoot = v
-		} else {
-			c.OpenVPNRoot = "/var/lib/" + c.Instance + "/openvpn"
-		}
+		c.OpenVPNRoot = firstNonEmpty(c.declared("OpenVpnRoot"), os.Getenv("OpenVpnRoot"),
+			"/var/lib/"+c.Instance+"/openvpn")
 	}
 	if c.LogDir == "" {
-		if v := envOr("OVN_LOG_DIR", ""); v != "" {
-			c.LogDir = v
-		} else {
-			c.LogDir = "/var/log/" + c.Instance
-		}
+		// OVN_LOG_DIR is the pre-2.0 spelling.
+		c.LogDir = firstNonEmpty(c.declared("LogDir"), os.Getenv("LogDir"), os.Getenv("OVN_LOG_DIR"),
+			"/var/log/"+c.Instance)
 	}
 	// Management port: unique per instance to avoid conflicts on 127.0.0.1.
 	if c.MgmtPort == 0 {
@@ -148,6 +147,16 @@ func (c *Config) finalize() {
 	c.Service = c.Instance + ".service"
 	c.NatService = c.Instance + "-nat.service"
 	c.CLIName = c.Instance
+}
+
+// declared returns a path the installed tree recorded in its .env. As in the
+// agent, that file wins over the process environment. A tree that belongs to
+// another instance declares nothing here.
+func (c *Config) declared(key string) string {
+	if owner := c.EnvGet("Instance"); owner != "" && owner != c.Instance {
+		return ""
+	}
+	return c.EnvGet(key)
 }
 
 // Host files the installer owns. Every one carries the instance name so a
