@@ -10,13 +10,9 @@
 package main
 
 import (
-	"crypto/tls"
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"ovnode/internal/assets"
 	"ovnode/internal/config"
@@ -309,93 +305,6 @@ func runAssets() {
 	}
 }
 
-// runProbeCheck makes a request to every route in the contract and reports
-// pass/fail. It reads the API key and port from the installed .env, so it
-// runs against the local agent without any panel involvement.
-func runProbeCheck() {
-	// Read the .env for the port and key.
-	appDir := os.Getenv("AppDir")
-	instance := os.Getenv("Instance")
-	if instance == "" {
-		instance = "ovnode"
-	}
-	if appDir == "" {
-		appDir = "/opt/" + instance
-	}
-	envGet := func(key string) string {
-		paths := []string{appDir + "/.env"}
-		if v := os.Getenv("OpenVpnRoot"); v != "" {
-			paths = append(paths, filepath.Dir(v)+"/.env")
-		}
-		paths = append(paths, "/etc/openvpn/"+instance+"/.env", "/var/lib/"+instance+"/openvpn/.env")
-		if matches, err := filepath.Glob("/opt/*/.env"); err == nil {
-			paths = append(paths, matches...)
-		}
-		if matches, err := filepath.Glob("/var/lib/*/openvpn/.env"); err == nil {
-			paths = append(paths, matches...)
-		}
-		for _, path := range paths {
-			data, err := os.ReadFile(path) // #nosec G304 G703 -- path from installed .env, not user input
-			if err != nil {
-				continue
-			}
-			for _, line := range strings.Split(string(data), "\n") {
-				if k, v, ok := strings.Cut(line, "="); ok && k == key {
-					return strings.TrimSpace(v)
-				}
-			}
-		}
-		return ""
-	}
-	port := envGet("ApiPort")
-	if port == "" {
-		port = "2083"
-	}
-	key := envGet("ApiKey")
-	if key == "" {
-		fmt.Fprintln(os.Stderr, "ovnode probe: no API key found in .env")
-		os.Exit(1)
-	}
-
-	var rows []struct {
-		Method string `json:"method"`
-		Path   string `json:"path"`
-	}
-	if err := json.Unmarshal(httpapi.ContractJSON, &rows); err != nil {
-		fmt.Fprintln(os.Stderr, "ovnode probe: bad contract.json: "+err.Error())
-		os.Exit(1)
-	}
-
-	pass, fail := 0, 0
-	for _, r := range rows {
-		// Only probe envelope routes; raw routes need special handling.
-		if r.Path == "/sync/download/ovpn/{uid}" {
-			continue
-		}
-		url := "https://127.0.0.1:" + port + r.Path
-		req, _ := http.NewRequest(r.Method, url, nil)
-		req.Header.Set("key", key)
-		client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} // #nosec G402 -- local probe to self-signed agent
-
-		resp, err := client.Do(req)
-		status := "FAIL"
-		if err == nil && resp.StatusCode < 500 {
-			status = "OK"
-			pass++
-		} else {
-			fail++
-		}
-		if resp != nil {
-			_ = resp.Body.Close()
-		}
-		fmt.Printf("  %-7s %-32s %s\n", r.Method, r.Path, status)
-	}
-	fmt.Printf("\n  %d passed, %d failed\n", pass, fail)
-	if fail > 0 {
-		os.Exit(1)
-	}
-}
-
 func runIdentitySHA() {
 	if len(os.Args) < 4 {
 		fmt.Fprintln(os.Stderr, "usage: ovnode identity-sha <name> <key>")
@@ -404,9 +313,7 @@ func runIdentitySHA() {
 	fmt.Println(installer.IdentitySHA(os.Args[2], os.Args[3]))
 }
 
-// runProbe reads the embedded contract and checks every route the panel
-// expects against the running agent. It is the acceptance probe in binary
-// form: one row per route, pass or fail, no network to the panel.
+// runProbe prints the embedded contract or checks the running agent against it.
 func runProbe() {
 	if len(os.Args) < 3 {
 		fmt.Fprintln(os.Stderr, "usage: ovnode probe <contract|check>")

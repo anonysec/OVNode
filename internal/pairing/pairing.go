@@ -35,6 +35,20 @@ var cache struct {
 	have  bool
 }
 
+// PanelID returns the panel this node is leased to, or "" for an unpaired node.
+// It never writes.
+func PanelID() string {
+	data, err := os.ReadFile(pairingPath()) // #nosec G304 -- path is built from fixed fsx paths and validated config
+	if err != nil {
+		return ""
+	}
+	var r record
+	if json.Unmarshal(data, &r) != nil {
+		return ""
+	}
+	return r.PanelID
+}
+
 // Enforce applies the lease; returns error if refused.
 //
 // The file is the source of truth, but the parsed record is cached in
