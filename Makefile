@@ -1,7 +1,7 @@
 # Copyright (c) 2026 anonysec
 # SPDX-License-Identifier: MIT
 
-.PHONY: setup test check check-cli check-bash check-installer lint format verify clean
+.PHONY: setup test check check-bash check-installer check-version lint format verify clean
 
 setup:
 	go mod download
@@ -14,8 +14,11 @@ test:
 SHELL_FILES = find . -name '*.sh' -not -path './.git/*' -not -path './.slim/*' -not -path './data/*'
 
 check: check-bash check-installer
+
+# With `-exec … \;` find ignores the exit status, and `bash -n a b` reads only a.
+# So: one bash per file, and the failure is passed on through `-exec … +`.
 check-bash:
-	@$(SHELL_FILES) -exec bash -n {} \;
+	@$(SHELL_FILES) -exec sh -c 'rc=0; for f; do bash -n "$$f" || rc=1; done; exit $$rc' sh {} +
 	@echo "bash syntax OK"
 
 # Fresh-install and existing-install paths, end to end, with the release
@@ -23,8 +26,7 @@ check-bash:
 check-installer:
 	@bash scripts/test-installer-go.sh
 
-lint:
-	@$(SHELL_FILES) -exec bash -n {} \;
+lint: check-bash
 	@out="$$(gofmt -l .)"; if [ -n "$$out" ]; then echo "gofmt: not formatted:"; echo "$$out"; exit 1; fi
 	go vet ./...
 
