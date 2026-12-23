@@ -1,5 +1,44 @@
 # Changelog
 
+## 2.1.0 - 2026-12-23
+
+Local-only build (not tagged or published). Review series 1-23 from
+`arena/8bd9a3cb-ovnode`, merged locally.
+
+- Changed: apply classification is now honest about reconnects. A SIGHUP
+  reload closes sockets and the tun device, so every client dropped even
+  when the panel was told "hot reload". Now `restart_required` is true
+  exactly when `server.conf` changes (applied through the supervisor's
+  restart, not SIGHUP) and `hot_reload` means the running OpenVPN is left
+  completely alone. API keys are unchanged; panels will see
+  `restart_required` more often. Log rotation uses copytruncate instead
+  of the client-dropping SIGHUP. A panel-pushed PKI still uses SIGHUP.
+- Fixed (ovpn): directives of settings that were switched off are removed
+  on regeneration; pushed routes use the syntax clients accept; the
+  supervisor follows protocol changes; client-kill only goes to the
+  process that owns the client id.
+- Fixed (nat): VPN ports are taken from the settings file, not the
+  installer's copy; rules are tagged with the instance name so several
+  nodes on one host keep each other's rules.
+- Fixed (installer/update/cli): `--instance` selects the whole instance;
+  a held maintenance lock is honoured; the safety bundle covers large
+  nodes; the updater releases its lock when its unit ends and updates
+  the instance the panel asked for.
+- Fixed (api/backup/probe/tls): the backup archive is not compressed
+  twice; backups sort by kind and node; the contract probe no longer
+  changes the node; the agent serves the certificate `ovnode tls`
+  installs.
+- Tests: two nodes per host, `Proto=both` and PKI coverage; `test-shell.sh`
+  runs in `make check` and `smoke-test.sh` repaired; `make check-bash`
+  and `lint` fail on syntax errors. The nat suite now isolates its env
+  file in `TestMain` like the other packages.
+- Docs: README, SPEC, SECURITY and CONTRIBUTING corrected to match the
+  2.0 node (routes, commands, `restart_required`/`hot_reload` meaning,
+  multi-node hosts, key rotation steps).
+- Note: updating or rolling back restarts the node agent, which restarts
+  the OpenVPN child and briefly reconnects online users. Use a
+  maintenance window.
+
 ## 2.0.29 - 2026-12-22
 
 - Feature: config preview. `POST /sync/config` with `"preview": true`

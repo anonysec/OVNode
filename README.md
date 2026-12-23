@@ -3,16 +3,18 @@
 The VPN server half of an [OVManager](https://github.com/anonysec/OVManager)
 deployment: the OpenVPN node agent the panel drives over a private `/sync` API.
 
-**Latest: 2.0.29** — tunnel IPv6 gets NAT66 masquerade, config changes can
-be previewed (restart vs hot reload) before anything is applied, and the
-installer no longer blocks setgid user-dir creation. Client `.ovpn` output
-is unchanged unless you enable the IPv6 pool.
+**Latest: 2.1.0** — applies report honestly: a change that rewrites
+`server.conf` restarts OpenVPN through the supervisor instead of a SIGHUP
+that dropped every client while being called a hot reload; NAT ports come
+from the settings file and rules are tagged per instance; backup,
+installer, updater and probe edge cases fixed. Client `.ovpn` output is
+unchanged unless you enable the IPv6 pool.
 
 <div align="center">
   <img src=".github/assets/banner.svg" alt="OVNode — the VPN server agent for OVManager" width="820">
   <br><br>
 
-  [![Version](https://img.shields.io/badge/version-2.0.29-blue)](CHANGELOG.md)
+  [![Version](https://img.shields.io/badge/version-2.1.0-blue)](CHANGELOG.md)
   [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
   [![CI](https://github.com/anonysec/OVNode/actions/workflows/ci.yml/badge.svg)](https://github.com/anonysec/OVNode/actions/workflows/ci.yml)
   [![Go](https://img.shields.io/badge/go-1.27-00ADD8?logo=go&logoColor=white)](go.mod)
