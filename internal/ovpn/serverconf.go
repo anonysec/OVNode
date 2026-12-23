@@ -273,9 +273,19 @@ func ensureServerConf(proto string) (bool, error) {
 	return true, nil
 }
 
+// conditionalDirectives are the directives FreshServerConf writes only for some
+// settings. They belong to the settings even when the fresh config has none:
+// otherwise the merge takes the old line for an operator's edit, and a feature
+// that was switched off stays on. `push` is one of them, so extra pushed routes
+// and options go into the settings (PushRoutes), not into server.conf.
+var conditionalDirectives = []string{
+	"push", "tun-ipv6", "server-ipv6", "tun-mtu", "mssfix",
+	"client-to-client", "reneg-sec", "inactive",
+}
+
 // mergeConf renders the settings-owned configuration and keeps directives it
-// does not know about, so an operator's extra `push`/`route` line survives a
-// settings change. Owned directives always come from settings.
+// does not know about, so an operator's extra line, such as a server-side
+// `route`, survives a settings change.
 func mergeConf(fresh, old string) string {
 	owned := map[string]bool{}
 	for _, line := range strings.Split(fresh, "\n") {
@@ -283,11 +293,7 @@ func mergeConf(fresh, old string) string {
 			owned[key] = true
 		}
 	}
-	// Conditional directives are settings-owned even when absent from the
-	// fresh config (feature toggled off, value zeroed): without this, the
-	// merge below would preserve stale lines forever (e.g. tun-ipv6 after
-	// disabling IPv6, tun-mtu after resetting it to auto).
-	for _, k := range []string{"tun-ipv6", "server-ipv6", "tun-mtu", "mssfix"} {
+	for _, k := range conditionalDirectives {
 		owned[k] = true
 	}
 	out := strings.Split(strings.TrimRight(fresh, "\n"), "\n")

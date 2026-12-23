@@ -46,3 +46,38 @@ func TestPushRoutesUseTheClientSyntax(t *testing.T) {
 		t.Error("the CIDR form is still pushed")
 	}
 }
+
+// Everything on, then everything off: the merged config must equal the fresh
+// one. A directive that FreshServerConf writes conditionally and that is not in
+// conditionalDirectives fails here.
+func TestDisablingEverySettingLeavesNothingBehind(t *testing.T) {
+	previewSetup(t)
+	on, off := true, false
+	mtu, mss, reneg, idle, zero := 1400, 1360, 7200, 600, 0
+	dns, domain, none := "1.1.1.1", "corp.example", ""
+	routes := []string{"10.0.0.0/8"}
+	if _, err := applySettingsPatch(SettingsPatch{
+		RedirectGateway: &on, BlockOutsideDNS: &on, ClientToClient: &on, IPv6Enabled: &on,
+		DNSPrimary: &dns, DNSSecondary: &dns, DNSDomain: &domain, PushRoutes: &routes,
+		TunMTU: &mtu, Mssfix: &mss, RenegSec: &reneg, InactiveTimeout: &idle,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	full := FreshServerConf("udp")
+	for _, key := range conditionalDirectives {
+		if !strings.Contains("\n"+full, "\n"+key) {
+			t.Errorf("the test does not cover %q", key)
+		}
+	}
+	if _, err := applySettingsPatch(SettingsPatch{
+		RedirectGateway: &off, BlockOutsideDNS: &off, ClientToClient: &off, IPv6Enabled: &off,
+		DNSPrimary: &none, DNSSecondary: &none, DNSDomain: &none, PushRoutes: &[]string{},
+		TunMTU: &zero, Mssfix: &zero, InactiveTimeout: &zero, // RenegSec cannot be switched off
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fresh := FreshServerConf("udp")
+	if got := mergeConf(fresh, full+"route 192.168.9.0 255.255.255.0\n"); got != fresh+"route 192.168.9.0 255.255.255.0\n" {
+		t.Errorf("merged:\n%s\nfresh:\n%s", got, fresh)
+	}
+}
