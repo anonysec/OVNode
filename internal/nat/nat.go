@@ -15,7 +15,8 @@ import (
 	"ovnode/internal/settings"
 )
 
-// Config holds NAT parameters, loaded from /etc/default/ovnode-nat or env.
+// Config holds NAT parameters. /etc/default/<instance>-nat (or env) decides
+// whether this node uses NAT at all; the ports come from the OpenVPN settings.
 type Config struct {
 	Enabled     bool
 	PrimaryPort int
@@ -94,6 +95,7 @@ func LoadConfig() Config {
 			cfg.Enabled = true
 		}
 	}
+	applySettingsPorts(&cfg)
 	if _, _, err := net.ParseCIDR(cfg.Subnet); err != nil {
 		cfg.Subnet = ovpn.VPNSubnet()
 	}
@@ -109,6 +111,29 @@ func LoadConfig() Config {
 		cfg.ExtraPorts = strings.Join(strs, ",")
 	}
 	return cfg
+}
+
+// settingsPath is a seam for tests, like settingsLoad.
+var settingsPath = settings.Path
+
+// applySettingsPorts takes the VPN ports from the OpenVPN settings, the file
+// the panel changes. The copy in /etc/default is written by the installer only
+// (the agent's sandbox cannot write there), so it goes stale with the first
+// port change. It is used only for a node that has no settings file yet.
+func applySettingsPorts(cfg *Config) {
+	if _, err := os.Stat(settingsPath()); err != nil {
+		return
+	}
+	st, err := settingsLoad()
+	if err != nil {
+		logging.Warn("nat: read settings for the VPN ports: %v", err)
+		return
+	}
+	extra := make([]string, len(st.ExtraPorts))
+	for i, p := range st.ExtraPorts {
+		extra[i] = strconv.Itoa(p)
+	}
+	cfg.PrimaryPort, cfg.ExtraPorts = st.Port, strings.Join(extra, ",")
 }
 
 // execCmd is a seam so tests can record iptables invocations.
