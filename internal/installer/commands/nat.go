@@ -100,21 +100,26 @@ func (c *Config) setupLogrotate() error {
 	if err := os.MkdirAll("/etc/logrotate.d", 0o755); err != nil { // #nosec G301 -- install tree must be traversable by the runtime user
 		return err
 	}
-	// The OpenVPN children are supervised by the agent (no separate unit), so
-	// the rotation signal goes straight to each child's PID. SIGHUP makes
-	// OpenVPN reopen its log-append file.
 	hookLog := filepath.Join(c.LogDir, "hook-events.log")
-	content := fmt.Sprintf(`%[1]s/server/*/openvpn.log {
+	if err := os.WriteFile(c.logrotatePath(), []byte(c.logrotateConfig()), 0o644); err != nil { // #nosec G306 -- config/script file, no secrets
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "  # %s\n", hookLog)
+	return nil
+}
+
+// logrotateConfig truncates the OpenVPN log in place. The other way to rotate
+// it is a SIGHUP, on which OpenVPN reopens the file but also drops every
+// client. It opens the log with O_APPEND, so it goes on at the new end.
+func (c *Config) logrotateConfig() string {
+	hookLog := filepath.Join(c.LogDir, "hook-events.log")
+	return fmt.Sprintf(`%[1]s/server/*/openvpn.log {
     size 10M
     rotate 3
     compress
     missingok
     notifempty
-    postrotate
-        for pidfile in %[1]s/server/*/ovnode.pid; do
-            [ -f "$pidfile" ] && kill -HUP "$(cat "$pidfile")" 2>/dev/null || true
-        done
-    endscript
+    copytruncate
 }
 
 %[2]s {
@@ -126,11 +131,6 @@ func (c *Config) setupLogrotate() error {
     copytruncate
 }
 `, c.OpenVPNRoot, hookLog)
-	if err := os.WriteFile(c.logrotatePath(), []byte(content), 0o644); err != nil { // #nosec G306 -- config/script file, no secrets
-		return err
-	}
-	fmt.Fprintf(os.Stderr, "  # %s\n", hookLog)
-	return nil
 }
 
 func (c *Config) openFirewall(r Runner) {

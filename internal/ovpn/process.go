@@ -77,6 +77,9 @@ func openvpnUsesTree(pid int) bool {
 	return strings.Contains(flat, openvpnRoot()+string(filepath.Separator)+"server"+string(filepath.Separator))
 }
 
+// ReloadOpenVPN makes the running OpenVPN read its configuration and
+// certificates again. It is not free: on SIGHUP OpenVPN closes its sockets and
+// the tun device, so all clients drop and reconnect.
 func ReloadOpenVPN() bool {
 	reloaded := false
 	for _, port := range managementTargets() {

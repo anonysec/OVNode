@@ -154,8 +154,11 @@ keeps its self-signed one. `LogLevel` accepts `debug`, `info`, `warn`, `error`.
 **OpenVPN tuning is not in `.env`.** It is `state/openvpn.json`, managed from
 the panel: protocol, port, extra ports, max clients, keepalive, redirect,
 DNS, routes, IPv6, MTU/mssfix, cipher preference, TLS floor, renegotiation,
-idle timeout and verbosity. The node validates every value, regenerates the
-configuration and reloads or restarts.
+idle timeout and verbosity. The node validates every value and regenerates the
+configuration. Nearly every change restarts OpenVPN, and clients drop and
+reconnect. Only the tunnel address, the extra ports and the device-limit policy
+apply under live sessions. The preview reports the first kind as
+`restart_required` and the second as `hot_reload`.
 
 ## Day to day
 

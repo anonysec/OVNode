@@ -186,6 +186,12 @@ func supervise(ctx context.Context, proto string) {
 		if err != nil && ctx.Err() == nil {
 			logging.Warn("openvpn child exited: %v", err)
 		}
+		if err == nil {
+			// OpenVPN exits with 0 only when it was told to stop, here to
+			// pick up new settings. That is no crash, so it is not delayed
+			// like one: a few saves in a row would add up to a minute.
+			backoff = time.Second
+		}
 		select {
 		case <-ctx.Done():
 			return

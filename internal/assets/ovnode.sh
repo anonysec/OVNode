@@ -260,7 +260,7 @@ restart_vpn() {
         if [[ -n "$pid" ]] && kill -HUP "$pid" 2>/dev/null; then found=1; fi
     done
     if [[ "$found" -eq 1 ]]; then
-        render_ok "OpenVPN reloaded (SIGHUP)"
+        render_ok "OpenVPN restarted in place (SIGHUP)"
     else
         render_warn "No running OpenVPN process found — it starts with the agent"
     fi
