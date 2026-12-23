@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 func writeLock(lock, name string) error {
@@ -27,9 +28,9 @@ func (c *Config) operationBegin(name string) error {
 		return nil
 	}
 	ownerBytes, _ := os.ReadFile(filepath.Join(lock, "pid")) // #nosec G304 -- path is built from fixed fsx paths and validated config
-	owner := string(ownerBytes)
+	owner := strings.TrimSpace(string(ownerBytes))
 	if pid, err := strconv.Atoi(owner); err == nil && killProcess(pid) {
-		return fmt.Errorf("another maintenance operation is running (process %d)", pid)
+		return fmt.Errorf("another maintenance operation is running (process %d); if it is not, remove %s", pid, lock)
 	}
 	if owner != "" {
 		_ = os.RemoveAll(lock)
@@ -41,7 +42,7 @@ func (c *Config) operationBegin(name string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("another maintenance operation is running")
+	return fmt.Errorf("another maintenance operation is running; if it is not, remove %s", lock)
 }
 
 func (c *Config) operationEnd() {
