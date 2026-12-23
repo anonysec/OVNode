@@ -4,10 +4,50 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+
+	"ovnode/internal/settings"
 )
 
+// recoverVPNPorts fills the VPN ports on a run that was not given any, which is
+// every update: they belong to the node's settings, and writing the empty
+// values back removed the extra-port redirects.
+func (c *Config) recoverVPNPorts() {
+	if c.VPNSport != "" {
+		return
+	}
+	path := filepath.Join(c.DataDir(), "state", "openvpn.json")
+	if _, err := os.Stat(path); err == nil {
+		st, err := settings.LoadFrom(path)
+		if err == nil {
+			extra := make([]string, len(st.ExtraPorts))
+			for i, p := range st.ExtraPorts {
+				extra[i] = strconv.Itoa(p)
+			}
+			c.VPNSport, c.ExtraPorts = strconv.Itoa(st.Port), strings.Join(extra, ",")
+			c.IPv6 = c.IPv6 || st.IPv6Enabled
+			return
+		}
+		fmt.Fprintf(os.Stderr, "  %v; keeping the NAT ports already configured\n", err)
+	}
+	data, err := os.ReadFile(c.natConfigPath()) // #nosec G304 -- path is built from fixed fsx paths and validated config
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		key, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+		switch key {
+		case "VpnPrimaryPort":
+			c.VPNSport = strings.Trim(value, `"`)
+		case "VpnExtraPorts":
+			c.ExtraPorts = strings.Trim(value, `"`)
+		}
+	}
+}
+
 func (c *Config) setupNAT(r Runner) error {
+	c.recoverVPNPorts()
 	natEnabled := !c.NoNAT
 	natConfigPath := c.natConfigPath()
 	if natEnabled {

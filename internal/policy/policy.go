@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -191,63 +190,6 @@ func PortsEffective(defaultPorts []int) []int {
 		return st.Ports
 	}
 	return defaultPorts
-}
-
-// SyncNATConfig updates the owned NAT configuration and applies it through the
-// native node binary. A node that is not enrolled for NAT (VpnNatEnabled=0,
-// or no owned config file) is left untouched so an opt-out survives updates.
-// Errors are returned to the caller instead of being logged as success.
-func natConfigPath() string {
-	if v := os.Getenv("NatConf"); v != "" {
-		return v
-	}
-	return "/etc/default/" + fsx.InstanceName() + "-nat"
-}
-
-func SyncNATConfig(primaryPort int, extraPorts []int) error {
-	natConf := natConfigPath()
-	data, err := os.ReadFile(natConf) // #nosec G304 -- path is built from fixed fsx paths and validated config
-	if err != nil {
-		// No owned config file means not enrolled: do not create one here.
-		return nil
-	}
-	enabled := true
-	keySeen := false
-	for _, line := range strings.Split(string(data), "\n") {
-		kv := strings.SplitN(strings.TrimSpace(line), "=", 2)
-		if len(kv) == 2 && strings.TrimSpace(kv[0]) == "VpnNatEnabled" {
-			keySeen = true
-			v := strings.TrimSpace(kv[1])
-			enabled = v == "1" || strings.EqualFold(v, "true") || strings.EqualFold(v, "yes")
-		}
-	}
-	if !keySeen {
-		enabled = true
-	}
-	enabledStr := "0"
-	if enabled {
-		enabledStr = "1"
-	}
-	content := fmt.Sprintf("# OVNode NAT configuration\nVpnNatEnabled=%s\nVpnPrimaryPort=%d\nVpnExtraPorts=%s\n", enabledStr, primaryPort, joinInts(extraPorts))
-	// preserve previous desired config on apply failure
-	if err := fsx.WriteFileAtomic(natConf, []byte(content), 0o644); err != nil {
-		return fmt.Errorf("policy: write nat config: %w", err)
-	}
-	if !enabled {
-		return nil
-	}
-	if err := exec.Command(fsx.AgentBin(), "nat", "apply").Run(); err != nil { // #nosec G204 -- fixed binary with validated arguments
-		// restore previous desired config
-		perm := os.FileMode(0o644)
-		if st, statErr := os.Stat(natConf); statErr == nil {
-			perm = st.Mode().Perm()
-		}
-		if rerr := fsx.WriteFileAtomic(natConf, data, perm); rerr != nil {
-			return fmt.Errorf("policy: nat apply: %w (restore config: %v)", err, rerr)
-		}
-		return fmt.Errorf("policy: nat apply: %w", err)
-	}
-	return nil
 }
 
 // ── DNS ──────────────────────────────────────────────────────────────

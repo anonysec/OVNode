@@ -13,6 +13,12 @@ import (
 	"ovnode/internal/settings"
 )
 
+// TestMain points the settings lookup away from a node installed on this host.
+func TestMain(m *testing.M) {
+	settingsPath = func() string { return "/nonexistent/openvpn.json" }
+	os.Exit(m.Run())
+}
+
 func writeConf(t *testing.T, content string) string {
 	t.Helper()
 	conf := filepath.Join(t.TempDir(), "ovnode-nat")
@@ -57,7 +63,7 @@ func TestLoadConfigMissingFileEnabled(t *testing.T) {
 	cfg := LoadConfig()
 	if cfg.Enabled {
 		// No env override and no file: LoadConfig's no-file path leaves
-		// Enabled=false; enrollment is decided by SyncNATConfig, not here.
+		// Enabled=false; the installer enrolls a node by writing the file.
 		t.Logf("missing file enabled=%v", cfg.Enabled)
 	}
 }
@@ -176,5 +182,35 @@ func TestApplyAddsIpv6MasqueradeWhenEnabled(t *testing.T) {
 	}
 	if !strings.Contains(log, "ip6tables") || !strings.Contains(log, "fd42:42:42:42::/64") {
 		t.Fatalf("ipv6 masquerade not added:\n%s", log)
+	}
+}
+
+// A port change from the panel lands in the settings file. Apply must redirect
+// to those ports, not to the copy the installer wrote at install time.
+func TestApplyTakesPortsFromSettings(t *testing.T) {
+	writeConf(t, "VpnNatEnabled=1\nVpnPrimaryPort=1194\nVpnExtraPorts=2053\n")
+	record := installFakeIface(t)
+	path := filepath.Join(t.TempDir(), "openvpn.json")
+	sv := settings.Defaults()
+	sv.Port, sv.ExtraPorts = 8443, []int{4430, 9000}
+	if err := settings.SaveTo(path, sv); err != nil {
+		t.Fatal(err)
+	}
+	oldLoad, oldPath := settingsLoad, settingsPath
+	settingsPath = func() string { return path }
+	settingsLoad = func() (settings.Server, error) { return settings.LoadFrom(path) }
+	t.Cleanup(func() { settingsLoad, settingsPath = oldLoad, oldPath })
+
+	if err := Apply(); err != nil {
+		t.Fatal(err)
+	}
+	log := readFile(t, record)
+	for _, want := range []string{"-A PREROUTING -p tcp --dport 4430 ", "-A PREROUTING -p udp --dport 9000 ", "--to-ports 8443"} {
+		if !strings.Contains(log, want) {
+			t.Errorf("missing %q in:\n%s", want, log)
+		}
+	}
+	if strings.Contains(log, "-A PREROUTING -p tcp --dport 2053") {
+		t.Errorf("the stale extra port was added again:\n%s", log)
 	}
 }

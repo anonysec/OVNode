@@ -8,6 +8,9 @@ import (
 
 func (c *Config) systemdDir() string { return envOr("SystemdDir", "/etc/systemd/system") }
 func (c *Config) natConfigPath() string {
+	if v := os.Getenv("NatConf"); v != "" {
+		return v // the agent honours the same override
+	}
 	if c.Instance == "" || c.Instance == "ovnode" {
 		return "/etc/default/ovnode-nat"
 	}
