@@ -1,8 +1,11 @@
 package httpapi
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -39,31 +42,60 @@ func TestHandleLogsClampAndValidate(t *testing.T) {
 	}
 }
 
-func TestGzipMiddlewareSkipsOVPNDownload(t *testing.T) {
+// The served path, not a hand-built chain: the middleware runs before routing,
+// and a test that set the route pattern itself hid that raw routes were
+// compressed under their original Content-Length.
+func TestServedResponsesCompressOnlyJSON(t *testing.T) {
 	s := testServer(t)
-	h := gzipMiddleware(s.gzipSkip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(strings.Repeat("x", 1024)))
-	})))
-	// The download pattern stays raw even through a gzip-eligible request.
-	req := httptest.NewRequest(http.MethodGet, "/sync/download/ovpn/uid", nil)
-	req.Header.Set("Accept-Encoding", "gzip")
-	// Simulate Go 1.22 routing: set Pattern the way ServeMux would.
-	req.Pattern = "GET /sync/download/ovpn/{uid}"
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Header().Get("Content-Encoding") != "" {
-		t.Fatal("expected no gzip for gzipSkip route")
+	s.allowEmpty = true
+	srv := httptest.NewServer(s.handler())
+	defer srv.Close()
+	get := func(path string) (*http.Response, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Accept-Encoding", "gzip") // also stops the client decoding
+		req.Header.Set("key", s.APIKey)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		return resp, body
 	}
-	// The same request without the flag is compressed.
-	h2 := gzipMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(strings.Repeat("x", 1024)))
-	}))
-	req2 := httptest.NewRequest(http.MethodGet, "/sync/status", nil)
-	req2.Header.Set("Accept-Encoding", "gzip")
-	rec2 := httptest.NewRecorder()
-	h2.ServeHTTP(rec2, req2)
-	if rec2.Header().Get("Content-Encoding") != "gzip" {
-		t.Fatal("expected gzip without the skip flag")
+
+	resp, body := get("/sync/backup")
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Encoding") != "" {
+		t.Fatalf("backup: status %d, encoding %q", resp.StatusCode, resp.Header.Get("Content-Encoding"))
+	}
+	gz, err := gzip.NewReader(bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for tr := tar.NewReader(gz); ; {
+		if _, err := tr.Next(); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatalf("backup is not one gzip layer over a tar: %v", err)
+		}
+	}
+
+	resp, body = get("/sync/usage")
+	if resp.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatal("a JSON response was not compressed")
+	}
+	if gz, err = gzip.NewReader(bytes.NewReader(body)); err != nil {
+		t.Fatal(err)
+	}
+	var env map[string]any
+	if err := json.NewDecoder(gz).Decode(&env); err != nil {
+		t.Fatal(err)
 	}
 }
 
