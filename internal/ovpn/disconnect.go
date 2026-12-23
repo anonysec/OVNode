@@ -4,6 +4,7 @@
 package ovpn
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,34 +60,64 @@ func DisconnectUser(cn string, onlyStale bool) (removed []string, killed int, mg
 // current address; kill <cn> is the fallback for a status file that carries
 // no client id.
 func killSessions(cn string, sessions []Session) (int, bool) {
-	var cids []string
+	// Client ids count up per OpenVPN process, so udp's 3 and tcp's 3 are two
+	// different clients: every id is sent only to the socket it came from.
+	byProto := map[string][]string{}
+	total := 0
 	for _, s := range sessions {
 		if s.CommonName == cn && isDigits(s.ClientID) {
-			cids = append(cids, s.ClientID)
+			byProto[s.Protocol] = append(byProto[s.Protocol], "client-kill "+s.ClientID)
+			total++
 		}
 	}
-	if len(cids) == 0 {
+	if total == 0 {
+		// A common name is safe to send everywhere; one protocol answering
+		// "not found" does not undo the kill on the other.
 		replies, err := SendCommands([]string{"kill " + cn})
-		if err != nil {
-			return 0, false
-		}
-		return 0, replyOK(replies)
-	}
-	cmds := make([]string, 0, len(cids))
-	for _, cid := range cids {
-		cmds = append(cmds, "client-kill "+cid)
-	}
-	replies, err := SendCommands(cmds)
-	if err != nil {
-		return 0, false
+		return 0, err == nil && anyReplyOK(replies)
 	}
 	killed := 0
-	for _, r := range replies {
-		if replyOK([]string{r}) {
-			killed++
+	for proto, cmds := range byProto {
+		replies, err := sendClientKills(proto, cmds)
+		if err != nil {
+			continue
+		}
+		for _, r := range replies {
+			if replyOK([]string{r}) {
+				killed++
+			}
 		}
 	}
-	return killed, killed == len(cids)
+	return killed, killed == total
+}
+
+// sendClientKills runs client-kill commands against the one management socket
+// that owns the ids. Tests replace it to avoid a live socket.
+var sendClientKills = SendClientKills
+
+// SendClientKills sends client-kill commands to the owning protocol. Without a
+// known protocol the ids are unambiguous only when a single OpenVPN process
+// runs; otherwise the call is refused, because broadcasting an id would
+// disconnect an unrelated client of the other process.
+func SendClientKills(proto string, cmds []string) ([]string, error) {
+	if proto == "" {
+		protos := currentSettings().Protos()
+		if len(protos) != 1 {
+			return nil, errors.New("client id has no protocol and more than one is running")
+		}
+		proto = protos[0]
+	}
+	return SendCommandsToProtocol(proto, cmds)
+}
+
+// anyReplyOK reports whether at least one management reply says SUCCESS.
+func anyReplyOK(replies []string) bool {
+	for _, r := range replies {
+		if replyOK([]string{r}) {
+			return true
+		}
+	}
+	return false
 }
 
 // replyOK reports whether a management reply says SUCCESS.
