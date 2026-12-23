@@ -1,7 +1,7 @@
 # Copyright (c) 2026 anonysec
 # SPDX-License-Identifier: MIT
 
-.PHONY: setup test check check-bash check-installer check-version lint format verify clean
+.PHONY: setup test check check-bash check-shell check-installer check-version lint format verify clean
 
 setup:
 	go mod download
@@ -13,13 +13,17 @@ test:
 # file that escaped the check is a file nobody checked.
 SHELL_FILES = find . -name '*.sh' -not -path './.git/*' -not -path './.slim/*' -not -path './data/*'
 
-check: check-bash check-installer
+check: check-bash check-shell check-installer
 
 # With `-exec … \;` find ignores the exit status, and `bash -n a b` reads only a.
 # So: one bash per file, and the failure is passed on through `-exec … +`.
 check-bash:
 	@$(SHELL_FILES) -exec sh -c 'rc=0; for f; do bash -n "$$f" || rc=1; done; exit $$rc' sh {} +
 	@echo "bash syntax OK"
+
+# The operator CLI's shell helpers. One part needs root and is skipped without.
+check-shell:
+	@bash scripts/test-shell.sh
 
 # Fresh-install and existing-install paths, end to end, with the release
 # fixture instead of the network.
