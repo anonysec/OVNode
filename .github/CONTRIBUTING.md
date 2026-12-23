@@ -6,54 +6,66 @@ reflects that.
 
 ## Getting set up
 
-You need Python 3.12 and [uv](https://docs.astral.sh/uv/).
+You need Go 1.27 (`go.mod` pins the toolchain) and bash. There are no Go
+dependencies.
 
 ```bash
 git clone https://github.com/anonysec/OVNode.git
 cd OVNode
-uv sync --extra dev
+go build ./...
 ```
 
-The suite needs `openvpn` and `easy-rsa` present — the PKI pipeline test drives
-them for real rather than stubbing them:
+Some tests drive the real programs instead of stubbing them, and **skip when a
+program is missing**. Install them, or a green run tells you little about the PKI
+and the generated configuration:
 
 ```bash
-sudo apt-get install -y openvpn easy-rsa iptables iproute2 logrotate
+sudo apt-get install -y openvpn easy-rsa iptables iproute2 logrotate shellcheck
 ```
 
 ## Before you open a pull request
 
 ```bash
-.venv/bin/python -m pytest tests/ -q          # 343 passed, 1 skipped
-.venv/bin/ruff check backend tests
-.venv/bin/ruff format --check backend tests
-bash -n install.sh ovnode.sh lib.sh doctor.sh scripts/compose/*.sh
-bash scripts/test-installer-go.sh            # installer: fresh and existing boxes
+make lint                                    # bash syntax, gofmt, go vet
+make test                                    # go test ./...
+go test -race ./...                          # what CI runs
+shellcheck -S warning internal/assets/*.sh scripts/*.sh
+bash scripts/test-shell.sh                   # shell helpers of the CLI
+sudo env "PATH=$PATH" bash scripts/test-installer-go.sh   # fresh and existing boxes
 ```
 
-All of them must pass; CI runs the same suite. `scripts/test-installer-go.sh` needs
-no root, no network and no Go toolchain: the release is a local fixture and the
-install itself is stubbed, so it tests the installer's decisions, not the box.
+All of them must pass; CI runs the same, plus staticcheck, gosec, deadcode and
+govulncheck. `scripts/test-installer-go.sh` builds the binary and needs no
+network. It fakes systemd and other external commands, but it still writes host
+files (`/etc/sysctl.d`, `/etc/logrotate.d`, `/etc/cron.d`), so it needs root: use
+a throwaway machine, not one with a node on it.
 
-**Tests that need root are gated, not deleted.** The suite runs unprivileged in CI
-and as root locally, so anything asserting ownership or an unreadable file uses
-`skipif` on the effective uid. Gate new ones the same way — a test that passes as
-root and fails in CI is worse than no test.
+`scripts/smoke-test.sh` checks a real, freshly installed node. It creates and
+deletes a user and blocks its own address for five minutes at the end.
+
+**Tests that need root are gated, not deleted.** CI runs the Go tests unprivileged,
+so anything asserting ownership or an unreadable file calls `t.Skip` unless
+`os.Getuid()` is 0. Gate new ones the same way — a test that passes as root and
+fails in CI is worse than no test. Run them with
+`sudo env "PATH=$PATH" go test ./...`.
 
 ## House rules
 
 - **Comments must earn their place.** Existing ones explain a non-obvious tradeoff
   or a bug that was actually hit. Match that; do not narrate what the code says.
 - **`lib.sh` is the only definition of a shared shell helper.**
-  `install.sh` and `ovnode.sh` source it. Do not copy a function into either.
+  `ovnode.sh` sources it. Do not copy a function out of it.
 - **A read-only command that cannot read `.env` must say so.** Never fall back to
   a default that looks like data — plausible values you failed to read are worse
   than an error.
 - **Never print a private key or a full config.** Key material stays `0600`.
 - Treat every request-supplied path as hostile: resolve it and confirm it stays
   inside the intended root before any read, write, or delete.
-- The installer takes three flags (`-y`, `--docker`, `-h`); everything else is an
-  `OVN_*` variable. Older spellings still work but warn, and are being removed.
+- Installer settings are plain variables (`ApiPort`, `Proto`, `Instance`, …; see the
+  README). Most of the matching flags still work but warn that they are deprecated.
+  Do not add new ones.
+- A node is an instance. Every path, unit, firewall tag and backup name carries the
+  instance name, because several nodes can share a host.
 
 ## Commits
 
