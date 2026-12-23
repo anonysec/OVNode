@@ -53,18 +53,18 @@ func TestConfigPreviewClassifiesWithoutApplying(t *testing.T) {
 	}
 }
 
-// TestConfigPreviewHotReloadForTuning covers a settings-patch preview: a
-// tuning-only change must classify as hot reload, not restart.
-func TestConfigPreviewHotReloadForTuning(t *testing.T) {
+// Only a change that leaves server.conf alone keeps the clients connected. The
+// panel warns the operator on restart_required.
+func TestConfigPreviewTellsWhetherClientsDrop(t *testing.T) {
 	s := testServer(t)
-	rec := do(t, s, http.MethodPost, "/sync/config",
-		`{"set_new_setting":true,"preview":true,"settings":{"Mssfix":1360}}`)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-	body := envelopeOf(t, rec)
-	data, _ := body["data"].(map[string]any)
-	if data["changed"] != true || data["hot_reload"] != true || data["restart_required"] != false {
-		t.Fatalf("preview data = %v, want changed+hot_reload", data)
+	for patch, restart := range map[string]bool{`{"Mssfix":1360}`: true, `{"TunnelAddress":"vpn.example.org"}`: false} {
+		rec := do(t, s, http.MethodPost, "/sync/config", `{"set_new_setting":true,"preview":true,"settings":`+patch+`}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		data, _ := envelopeOf(t, rec)["data"].(map[string]any)
+		if data["changed"] != true || data["restart_required"] != restart || data["hot_reload"] != !restart {
+			t.Errorf("%s: preview data = %v, want restart_required=%v", patch, data, restart)
+		}
 	}
 }

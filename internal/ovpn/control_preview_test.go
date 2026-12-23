@@ -6,6 +6,7 @@ package ovpn
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -51,7 +52,8 @@ func TestPreviewClassifiesCoreChanges(t *testing.T) {
 		{"protocol change restarts", ChangeConfigRequest{Protocol: "both", OVPNPort: 1194}, true, true, false},
 		{"port change restarts", ChangeConfigRequest{Protocol: "udp", OVPNPort: 8443}, true, true, false},
 		{"ipv6 enable restarts", ChangeConfigRequest{Protocol: "udp", OVPNPort: 1194, EnableIPv6: boolPtr(true)}, true, true, false},
-		{"dns change hot-reloads", ChangeConfigRequest{Protocol: "udp", OVPNPort: 1194, DNS1: strPtr("9.9.9.9")}, true, false, true},
+		{"dns change restarts", ChangeConfigRequest{Protocol: "udp", OVPNPort: 1194, DNS1: strPtr("9.9.9.9")}, true, true, false},
+		{"address change keeps sessions", ChangeConfigRequest{Protocol: "udp", OVPNPort: 1194, TunnelAddress: "vpn.example.org"}, true, false, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -89,8 +91,17 @@ func TestPreviewClassifiesSettingsPatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !res.Changed || !res.RestartRequired || res.HotReload {
+		t.Fatalf("mssfix preview = %+v, want changed+restart only", res)
+	}
+
+	policy := "strict"
+	res, err = PreviewConfig(ChangeConfigRequest{Settings: &SettingsPatch{ExtraPorts: &[]int{8443}, LimitPolicy: &policy}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !res.Changed || res.RestartRequired || !res.HotReload {
-		t.Fatalf("mssfix preview = %+v, want changed+hot_reload only", res)
+		t.Fatalf("extra ports preview = %+v, want changed+hot_reload only", res)
 	}
 
 	port := 8443
@@ -113,6 +124,48 @@ func TestPreviewClassifiesSettingsPatch(t *testing.T) {
 
 	if after := snapshotSettings(t); string(after) != string(before) {
 		t.Fatal("preview rewrote the settings file")
+	}
+}
+
+// restartNeeded must say yes exactly when server.conf changes. Every settings
+// field is changed in turn, so a new one cannot be forgotten.
+func TestRestartNeededMatchesServerConf(t *testing.T) {
+	previewSetup(t)
+	old := settings.Defaults()
+	old.IPv6Enabled = true // so that the prefix is in use
+	conf := func(s settings.Server) string {
+		t.Helper()
+		if err := settings.Save(s); err != nil {
+			t.Fatal(err)
+		}
+		return FreshServerConf(s.Protos()[0])
+	}
+	before := conf(old)
+	values := map[string]any{
+		"Protocol": "tcp", "TunnelAddress": "vpn.example.org", "DNSPrimary": "9.9.9.9", "DNSSecondary": "9.9.9.10",
+		"DNSDomain": "corp.example", "IPv6Prefix": "fd99::/64", "CipherFirst": settings.CipherChaCha, "TLSMin": "1.2",
+		"ExtraPorts": []int{8443}, "PushRoutes": []string{"10.0.0.0/8"},
+		"Port": 8443, "MaxClients": 77, "KeepalivePing": 7, "KeepaliveTimeout": 77, "TunMTU": 1400, "Mssfix": 1300,
+		"RenegSec": 7200, "InactiveTimeout": 600, "Verb": 4,
+	}
+	for i := range reflect.TypeOf(old).NumField() {
+		name := reflect.TypeOf(old).Field(i).Name
+		next := old
+		field := reflect.ValueOf(&next).Elem().Field(i)
+		if field.Kind() == reflect.Bool {
+			field.SetBool(!field.Bool())
+		} else if v, ok := values[name]; ok {
+			field.Set(reflect.ValueOf(v))
+		} else {
+			t.Errorf("no test value for the new setting %s", name)
+			continue
+		}
+		if reflect.DeepEqual(next, old) {
+			t.Errorf("the test value for %s is the default", name)
+		}
+		if changed := conf(next) != before; changed != restartNeeded(old, next) {
+			t.Errorf("%s: server.conf changes: %v, restartNeeded: %v", name, changed, !changed)
+		}
 	}
 }
 

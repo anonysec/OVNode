@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -69,20 +70,29 @@ type SettingsPatch struct {
 }
 
 // ChangeConfigResult classifies how the change was applied.
+//
+// RestartRequired means that OpenVPN restarts and every client drops and
+// reconnects. HotReload means that the change is in effect without that. The
+// names are part of the panel's API.
 type ChangeConfigResult struct {
 	Changed         bool
 	RestartRequired bool
 	HotReload       bool
 }
 
-// restartNeeded reports whether moving from old to next changes a
-// structural setting OpenVPN only picks up on a full restart. Everything
-// else is picked up by a hot reload (SIGHUP).
+// restartNeeded reports whether moving from old to next changes server.conf.
+// OpenVPN reads that file only at start or on SIGHUP, which closes every
+// connection just as a restart does, so there is no way to apply such a change
+// under live sessions. The fields below are not in server.conf: the first two
+// go into client profiles and the NAT rules, and the last one is not used.
 func restartNeeded(old, next settings.Server) bool {
-	return next.Protocol != old.Protocol ||
-		next.Port != old.Port ||
-		next.IPv6Enabled != old.IPv6Enabled ||
-		next.IPv6Prefix != old.IPv6Prefix
+	next.TunnelAddress = old.TunnelAddress
+	next.ExtraPorts = old.ExtraPorts
+	next.ExplicitExit = old.ExplicitExit
+	if slices.Equal(next.PushRoutes, old.PushRoutes) {
+		next.PushRoutes = old.PushRoutes // null and [] are the same
+	}
+	return !reflect.DeepEqual(next, old)
 }
 
 // cfgChange is the validated form of a ChangeConfigRequest. Optional fields
@@ -156,8 +166,8 @@ func ChangeConfig(req ChangeConfigRequest) (result ChangeConfigResult, err error
 }
 
 // PreviewConfig validates a change request and classifies it — restart
-// required or hot reload — without applying anything: no file is written,
-// no configuration regenerated and OpenVPN is never restarted or reloaded.
+// required or not — without applying anything: no file is written, no
+// configuration regenerated and OpenVPN is never restarted.
 // The panel previews before a save so it can warn the operator, with the
 // live session count, that clients are about to drop and reconnect.
 func PreviewConfig(req ChangeConfigRequest) (result ChangeConfigResult, err error) {
@@ -294,7 +304,7 @@ func mergeSettingsPatch(patch SettingsPatch) (settings.Server, settings.Server, 
 }
 
 // applySettingsPatch merges a partial settings update, regenerates the
-// configuration and restarts or reloads the children.
+// configuration and restarts the children if it changed.
 func applySettingsPatch(patch SettingsPatch) (ChangeConfigResult, error) {
 	old, next, oldPolicy, newPolicy, policyChanged, err := mergeSettingsPatch(patch)
 	if err != nil {
@@ -344,10 +354,6 @@ func applySettingsPatch(patch SettingsPatch) (ChangeConfigResult, error) {
 			return ChangeConfigResult{RestartRequired: true}, fmt.Errorf("OpenVPN restart failed")
 		}
 		return ChangeConfigResult{Changed: true, RestartRequired: true}, nil
-	}
-	if OpenVPNIsRunning() && !ReloadOpenVPN() {
-		rollback()
-		return ChangeConfigResult{}, fmt.Errorf("OpenVPN reload failed")
 	}
 	return ChangeConfigResult{Changed: true, HotReload: true}, nil
 }
@@ -416,10 +422,6 @@ func applyConfigChange(c cfgChange) (ChangeConfigResult, error) {
 			return ChangeConfigResult{RestartRequired: true}, fmt.Errorf("OpenVPN restart failed")
 		}
 		return ChangeConfigResult{Changed: true, RestartRequired: true}, nil
-	}
-	if OpenVPNIsRunning() && !ReloadOpenVPN() {
-		rollback()
-		return ChangeConfigResult{}, fmt.Errorf("OpenVPN reload failed")
 	}
 	return ChangeConfigResult{Changed: true, HotReload: true}, nil
 }

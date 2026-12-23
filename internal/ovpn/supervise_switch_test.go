@@ -114,3 +114,35 @@ func TestPortChangeRestartsTheSameServer(t *testing.T) {
 	}
 	waitNewPID(t, string(before))
 }
+
+// A change that is not in server.conf used to send SIGHUP and drop everyone.
+// Others restart the server, and doing so repeatedly must not run into the
+// growing delay that is meant for crashes.
+func TestSettingsRestartOnlyWhenServerConfChanges(t *testing.T) {
+	superviseFake(t)
+	waitProtos(t, true, false)
+	data, err := os.ReadFile(pki.PIDFile("udp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := string(data)
+	address := "vpn.example.org"
+	res, err := applySettingsPatch(SettingsPatch{TunnelAddress: &address, ExtraPorts: &[]int{8443}})
+	if err != nil || !res.HotReload || res.RestartRequired {
+		t.Fatalf("result %+v, %v", res, err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if data, _ := os.ReadFile(pki.PIDFile("udp")); string(data) != pid || !pidFileAlive(pki.PIDFile("udp")) {
+		t.Fatal("OpenVPN was touched by a change that is not in server.conf")
+	}
+	start := time.Now()
+	for _, mssfix := range []int{1300, 1310, 1320, 1330} {
+		if _, err := applySettingsPatch(SettingsPatch{Mssfix: &mssfix}); err != nil {
+			t.Fatal(err)
+		}
+		pid = waitNewPID(t, pid)
+	}
+	if took := time.Since(start); took > 7*time.Second {
+		t.Errorf("four restarts took %v", took)
+	}
+}

@@ -6,6 +6,7 @@ package commands
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"ovnode/internal/settings"
@@ -44,5 +45,19 @@ func TestUpdateRecoversPortsFromSettings(t *testing.T) {
 	c.recoverVPNPorts()
 	if c.VPNSport != "1200" || c.ExtraPorts != "" {
 		t.Fatalf("explicit port replaced: %q %q", c.VPNSport, c.ExtraPorts)
+	}
+}
+
+// SIGHUP makes OpenVPN drop every client, so rotating its log must not send it.
+func TestLogRotationKeepsSessions(t *testing.T) {
+	c := &Config{OpenVPNRoot: "/var/lib/node2/openvpn", LogDir: "/var/log/node2"}
+	conf := c.logrotateConfig()
+	if strings.Contains(conf, "HUP") || strings.Count(conf, "copytruncate") != 2 {
+		t.Fatalf("logrotate config:\n%s", conf)
+	}
+	for _, path := range []string{"/var/lib/node2/openvpn/server/*/openvpn.log {", "/var/log/node2/hook-events.log {"} {
+		if !strings.Contains(conf, path) {
+			t.Errorf("missing %s in\n%s", path, conf)
+		}
 	}
 }
