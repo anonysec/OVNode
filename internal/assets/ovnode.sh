@@ -16,6 +16,11 @@ _INVOKED_NAME="$(basename "${BASH_SOURCE[0]:-$0}")"
 _INVOKED_NAME="${_INVOKED_NAME%.sh}"
 INSTANCE_NAME="${Instance:-$_INVOKED_NAME}"
 : "${INSTANCE_NAME:=ovnode}"
+# Paths the caller set explicitly. Kept apart from the defaults below, because
+# once AppDir has its default an explicit value and a derived one look the same,
+# and --instance may only replace the derived one.
+_ENV_APP_DIR="${AppDir:-}"
+_ENV_DATA_DIR="${DataDir:-}"
 AppDir="${AppDir:-/opt/$INSTANCE_NAME}"
 DATA_BASE="${DataDir:-/var/lib/$INSTANCE_NAME}"
 INSTANCE="${Instance:-$INSTANCE_NAME}"
@@ -80,8 +85,31 @@ unset _lib _libdir
 
 # These read .env, so they wait for lib.sh above to define env_get; calling it
 # earlier failed silently (stderr discarded) and ignored declared paths.
-OPENVPN_ROOT="$(env_get "${AppDir:-/opt/$INSTANCE}/.env" OpenVpnRoot 2>/dev/null || true)"; : "${OPENVPN_ROOT:=/var/lib/$INSTANCE/openvpn}"
-LOG_DIR="$(env_get "${AppDir:-/opt/$INSTANCE}/.env" LogDir 2>/dev/null || true)"; : "${LOG_DIR:=/var/log/$INSTANCE}"
+load_declared_paths() {
+    OPENVPN_ROOT="$(env_get "$AppDir/.env" OpenVpnRoot 2>/dev/null || true)"; : "${OPENVPN_ROOT:=/var/lib/$INSTANCE/openvpn}"
+    LOG_DIR="$(env_get "$AppDir/.env" LogDir 2>/dev/null || true)"; : "${LOG_DIR:=/var/log/$INSTANCE}"
+}
+load_declared_paths
+
+# Point this run at another instance (--instance NAME). Every name and path the
+# CLI derives from the instance moves together: moving only some of them is how
+# `--instance b uninstall --purge` paired one node's app with another's data.
+select_instance() {
+    local name="$1"
+    # The name becomes a path component under /opt and /var/lib.
+    [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "Invalid instance name: $name" "$EX_USAGE"
+    INSTANCE_NAME="$name"
+    INSTANCE="$name"
+    NODE_NAME="$name"
+    CLI_NAME="$name"
+    export Instance="$name"
+    AppDir="${_ENV_APP_DIR:-/opt/$name}"
+    DATA_BASE="${_ENV_DATA_DIR:-/var/lib/$name}"
+    PAIRING_FILE="$DATA_BASE/state/pairing.json"
+    SYSTEMD_SERVICE="${name}.service"
+    INSTALLER="$AppDir/install.sh"
+    load_declared_paths
+}
 
 trap 'echo -e "\n  ${RD}Interrupted.${NC}" >&2; exit 130' INT TERM
 trap 'render_warn "Command failed near line $LINENO (running: ${BASH_COMMAND:0:80})"' ERR
@@ -926,6 +954,7 @@ show_help_full() {
     ovnode start | stop        → ovnode restart
 
   OPTIONS
+    --instance NAME     Act on another node on this host (/opt/NAME)
     -y, --yes           Never prompt
     -a, --all           status: include everything
     --keep N            backup: how many backups to keep
@@ -965,11 +994,7 @@ parse_args() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             status)       ACTION="status"; shift ;;
-            --instance)   eval "$need2"; Instance="$2"; INSTANCE_NAME="$2"; export Instance
-                          if [[ -z "${AppDir:-}" ]]; then AppDir="/opt/$INSTANCE_NAME"; fi
-                          if [[ -z "${DataDir:-}" ]]; then DATA_BASE="/var/lib/$INSTANCE_NAME"; fi
-                          SYSTEMD_SERVICE="${INSTANCE_NAME}.service"; # OPENVPN_SERVICE removed — openvpn runs as a child of the agent (SYSTEMD_SERVICE).; CLI_NAME="$INSTANCE_NAME"; INSTALLER="$AppDir/install.sh"
-                          shift 2 ;;
+            --instance)   eval "$need2"; select_instance "$2"; shift 2 ;;
             update)       ACTION="update"; shift ;;
             uninstall|--uninstall) ACTION="uninstall"; shift ;;
             help|--help|-h)
